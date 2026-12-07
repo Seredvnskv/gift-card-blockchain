@@ -8,8 +8,6 @@ Lokalny system cyfrowych kart podarunkowych. Pozwala wystawiać karty z unikalny
 - Interaktywne CLI z użytkownikami Alice, Bob i Charlie oraz podglądem stanu z blockchaina.
 - Skrypt lokalnego deploymentu i testy T1–T6 oraz przypadków błędnych.
 
-Testy kontraktu i pełny scenariusz CLI wymagają jeszcze potwierdzenia uruchomieniem.
-
 ## Stack
 
 - Node.js 26.14.0 + npm

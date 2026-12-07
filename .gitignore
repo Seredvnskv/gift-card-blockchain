@@ -1,0 +1,9 @@
+node_modules/
+artifacts/
+cache/
+coverage/
+deployment.local.json
+.env
+.env.*
+.npm-cache/
+tmp/

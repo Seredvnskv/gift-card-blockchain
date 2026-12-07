@@ -1,0 +1,25 @@
+{
+  "name": "giftchain",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=26.14.0 <27" },
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "typecheck": "tsc --noEmit",
+    "node": "hardhat node --hostname 127.0.0.1",
+    "deploy": "hardhat run scripts/deploy.ts --network localhost",
+    "cards": "node scripts/cards.ts"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-ethers": "4.0.3",
+    "@nomicfoundation/hardhat-mocha": "3.0.7",
+    "@types/mocha": "10.0.10",
+    "@types/node": "24.10.1",
+    "ethers": "6.16.0",
+    "hardhat": "3.0.15",
+    "mocha": "11.7.5",
+    "typescript": "5.9.3"
+  }
+}

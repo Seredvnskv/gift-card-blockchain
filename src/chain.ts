@@ -1,11 +1,3 @@
-/**
- * Wspólna konfiguracja klientów blockchain dla aplikacji (CLI / skrypty).
- *
- * - `publicClient` używa transportu `fallback` z dwoma niezależnymi RPC (R12):
- *   gdy RPC nr 1 jest niedostępny, zapytania i transakcje idą przez RPC nr 2.
- * - `rpcClients` to osobne klienty na każde RPC – do niezależnego odczytu
- *   i porównania stanu (R10, R11, R14).
- */
 import "dotenv/config";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -27,7 +19,6 @@ import type { GiftCards$Type } from "../artifacts/contracts/GiftCards.sol/artifa
 export const USERS = ["alice", "bob", "charlie"] as const;
 export type UserName = (typeof USERS)[number];
 
-/** Kto może podpisać transakcję: jeden z użytkowników albo deployer (wydawca kart / „sklep”). */
 export type Actor = UserName | "deployer";
 
 export function isUser(name: string): name is UserName {
@@ -48,31 +39,13 @@ export const transport = fallback(rpcUrls.map((url) => http(url)));
 
 export const publicClient = createPublicClient({ chain, transport });
 
-/** Osobny klient na każde RPC – do niezależnej weryfikacji stanu. */
 export const rpcClients = rpcUrls.map((url) => createPublicClient({ chain, transport: http(url) }));
 
-/*
- * Świeży widok stanu.
- *
- * Dostawcy RPC mają za jednym adresem wiele serwerów, z których część bywa o blok czy dwa w tyle.
- * Zwykły odczyt „najnowszego” stanu mógłby wtedy pokazać stan sprzed chwili (np. „karta nie istnieje”
- * tuż po jej wydaniu) albo nieaktualny nonce. Dlatego:
- *  - pytamy oba RPC o numer bloku i bierzemy największy,
- *  - odczyt/symulację wykonujemy dokładnie w tym bloku (jeśli trafiony serwer go jeszcze nie ma,
- *    zwróci błąd – wtedy czekamy chwilę i ponawiamy),
- *  - nonce bierzemy jako największy z obu RPC.
- */
-
-/** Najnowszy numer bloku znany któremukolwiek z RPC. */
 export async function freshBlockNumber(): Promise<bigint> {
   const numbers = await fulfilled(rpcClients.map((c) => c.getBlockNumber({ cacheTime: 0 })));
   return numbers.reduce((a, b) => (a > b ? a : b));
 }
 
-/**
- * Wykonuje odczyt `read(blockNumber)` w świeżym bloku (nie starszym niż `minBlock`).
- * Ponawia przy błędach serwera; odrzucenie przez kontrakt (revert) przekazuje dalej od razu.
- */
 export async function readFresh<T>(read: (blockNumber: bigint) => Promise<T>, minBlock = 0n): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -86,7 +59,6 @@ export async function readFresh<T>(read: (blockNumber: bigint) => Promise<T>, mi
   }
 }
 
-/** Następny wolny nonce konta – największy z obu RPC (łącznie z transakcjami oczekującymi). */
 export async function freshNonce(address: Address): Promise<number> {
   const nonces = await fulfilled(
     rpcClients.map((c) => c.getTransactionCount({ address, blockTag: "pending" })),
@@ -94,7 +66,6 @@ export async function freshNonce(address: Address): Promise<number> {
   return Math.max(...nonces);
 }
 
-/** Wyniki zapytań, które się udały (niedostępne RPC pomijamy – R12). */
 async function fulfilled<T>(promises: Promise<T>[]): Promise<T[]> {
   const results = await Promise.allSettled(promises);
   const values = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
@@ -102,10 +73,6 @@ async function fulfilled<T>(promises: Promise<T>[]): Promise<T[]> {
   return values;
 }
 
-/**
- * Portfel, który podpisuje transakcje kluczem danej osoby.
- * Klucze użytkowników leżą lokalnie w wallets/<user>.key (R7), klucz deployera w .env.
- */
 export function walletFor(who: Actor) {
   const account = privateKeyToAccount(who === "deployer" ? deployerKey() : userKey(who));
   return createWalletClient({ account, chain, transport });
@@ -123,7 +90,6 @@ function deployerKey(): Hex {
 
 export function giftCardsAddress(): Address {
   if (process.env.GIFTCARDS_ADDRESS) return process.env.GIFTCARDS_ADDRESS as Address;
-  // Fallback: adres zapisany przez Hardhat Ignition podczas deployu.
   const file = fileURLToPath(
     new URL(`../ignition/deployments/chain-${chain.id}/deployed_addresses.json`, import.meta.url),
   );

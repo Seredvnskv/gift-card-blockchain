@@ -10,25 +10,16 @@ podpisane kluczem użytkownika.
 
 Wymagania: [`docs/Wymagania projektowe Blockchain.pdf`](docs/Wymagania%20projektowe%20Blockchain.pdf)
 
-Adres kontraktu zmienia się przy każdym nowym deployu. Aktualny jest w `.env` (`GIFTCARDS_ADDRESS`)
-i wypisuje go CLI przy starcie. W explorerze: `https://sepolia.etherscan.io/address/<adres>#code`.
+Każda nowa instalacja wymaga wdrożenia własnego kontraktu. Dane wcześniejszych wdrożeń
+nie są przechowywane w repozytorium. Adres aktualnego kontraktu wypisuje CLI przy starcie;
+można go też ustawić w `.env` (`GIFTCARDS_ADDRESS`). W explorerze:
+`https://sepolia.etherscan.io/address/<adres>#code`.
 
 ## Stos
 
 - Solidity 0.8.28, **Hardhat 3** (kompilacja, testy, deploy przez Hardhat Ignition)
 - **viem** (klient TypeScript), Node.js ≥ 22.18 (uruchamia `.ts` bezpośrednio)
 - Sieć: **Ethereum Sepolia** (chainId 11155111), explorer: https://sepolia.etherscan.io
-
-## Stan realizacji
-
-| Wymaganie | Stan | Realizacja |
-|-----------|------|------------|
-| R1–R6 (3,0) | ✔ | Logika kontraktu `GiftCards.sol`: unikalny uuid, właściciel, status, odrzucanie przez `revert` |
-| R7 (3,5) | ✔ | Klucze tylko lokalnie (`wallets/*.key`). Sieć weryfikuje podpis i ustala `msg.sender`, a kontrakt sprawdza, czy to właściciel |
-| R8 (3,5) | ✔ | Nonce w podpisanej transakcji, więc powtórkę odrzuca sieć (`nonce too low`). `sign` / `send` w `src/signed.ts` |
-| R9–R10 (4,0) | ✗ | Kontrakt emituje zdarzenia, a stan można odczytać w Etherscan. Brakuje polecenia `history` i skryptu weryfikującego |
-| R11–R12 (4,5) | ✗ | Dwa RPC z automatycznym przełączaniem już są w `src/chain.ts`. Brakuje demonstracji |
-| R13–R14 (5,0) | ✗ | Do zrobienia: konfliktujące transakcje z tym samym nonce |
 
 ## Struktura
 
@@ -51,22 +42,105 @@ wallets/                       lokalne klucze prywatne użytkowników (gitignore
 ops/                           zapisane podpisane operacje (gitignored)
 ```
 
-## Uruchomienie
+## Uruchomienie od zera
+
+To aplikacja w terminalu (CLI), bez interfejsu w przeglądarce. Zainstaluj Node.js
+w wersji co najmniej 22.18 oraz npm. Polecenia wykonuj w katalogu projektu.
+Na Windows, jeśli PowerShell blokuje `npm.ps1`, używaj `npm.cmd` zamiast `npm`.
+
+### 1. Instalacja i sprawdzenie kodu
 
 ```bash
-npm install
+npm ci
 npm run compile
-npm test                       # testy lokalne, czysty stan przy każdym uruchomieniu
-
-cp .env.example .env           # uzupełnij RPC_URL_2 i ETHERSCAN_API_KEY (opis niżej)
-npm run deployer:create        # generuje DEPLOYER_PRIVATE_KEY i zapisuje w .env
-npm run accounts:create        # tworzy wallets/alice.key, bob.key, charlie.key
-# zasil adresy deployera, Alice, Boba i Charliego z kranu Ethereum Sepolia (ok. 0,05 ETH na konto)
-npm run check                  # oba RPC działają? czy użytkownicy mają gas?
-
-npm run deploy                 # wdraża GiftCards; adres wpisz do GIFTCARDS_ADDRESS
-npm run verify                 # publikuje kod źródłowy na Etherscan/Blockscout/Sourcify
+npm run typecheck
+npm test
 ```
+
+Testy uruchamiają własny lokalny łańcuch i nie wymagają `.env`, kont ani testowego ETH.
+Nie trzeba osobno uruchamiać `npm run node`.
+
+### 2. Konfiguracja i konta
+
+```bash
+npm run deployer:create
+npm run accounts:create
+```
+
+Pierwsze polecenie automatycznie kopiuje `.env.example` do `.env`, jeśli plik nie istnieje,
+i zapisuje w nim nowy klucz deployera. Drugie tworzy klucze Alice, Boba i Charliego
+w `wallets/*.key`. Ponowne wykonanie tych poleceń zachowuje istniejące klucze.
+
+W pliku `.env`:
+
+- pozostaw `RPC_URL_1` lub podaj własny endpoint Ethereum Sepolia;
+- zastąp przykładowy `RPC_URL_2` prawdziwym endpointem Sepolii od drugiego dostawcy
+  (np. Alchemy; wpisz pełny URL z własnym kluczem API);
+- pozostaw `GIFTCARDS_ADDRESS` puste przed pierwszym wdrożeniem;
+- `ETHERSCAN_API_KEY` możesz pozostawić puste, jeśli nie weryfikujesz kodu w explorerze.
+
+Klucz API dostawcy RPC to inna wartość niż klucz prywatny portfela.
+`.env` i `wallets/*.key` są wykluczone z Gita — zachowaj je lokalnie.
+
+### 3. Zasilenie kont
+
+Skrypty tworzące konta wypisują ich publiczne adresy. Zasil **deployer, Alice, Bob i Charlie**
+testowym ETH z kranu (faucet) Ethereum Sepolia. README projektu zakłada orientacyjnie
+około 0,05 testowego ETH na konto; rzeczywiste zużycie zależy od opłat sieciowych.
+Następnie sprawdź połączenia i salda:
+
+```bash
+npm run check
+```
+
+Oba RPC powinny zgłaszać `OK`, a konta mieć środki na gas. Samo utworzenie kluczy
+nie zasila kont. Bez środków nie wykonasz deployu ani operacji zapisujących stan.
+
+### 4. Wdrożenie własnego kontraktu i start CLI
+
+```bash
+npm run deploy
+npm run -s cli
+```
+
+Deploy zapisuje adres w `ignition/deployments/chain-11155111/deployed_addresses.json`.
+Jeśli `GIFTCARDS_ADDRESS` w `.env` jest puste, CLI automatycznie używa tego adresu.
+Możesz też wpisać tam adres otrzymany po deployu — wartość z `.env` ma pierwszeństwo.
+
+W uruchomionym CLI wpisuj polecenia bez komentarzy:
+
+```text
+issue A1 alice
+show A1
+transfer A1 alice bob
+redeem A1 bob
+exit
+```
+
+Przy kolejnych uruchomieniach wystarczy `npm run -s cli`. Nie generuj ponownie kont
+ani nie wdrażaj kontraktu, jeśli chcesz kontynuować pracę z tym samym stanem.
+
+Opcjonalnie, po ustawieniu `ETHERSCAN_API_KEY`, opublikuj kod kontraktu:
+
+```bash
+npm run verify
+```
+
+### 5. Nowy, pusty kontrakt
+
+Zachowaj istniejące, zasilone konta. Wyczyść `GIFTCARDS_ADDRESS` w `.env`, a następnie:
+
+```bash
+npm run deploy -- --reset
+npm run -s cli
+```
+
+CLI odczyta adres nowego wdrożenia. Jeśli wpisujesz adres ręcznie do `.env`, zaktualizuj
+go po deployu. Poprzedni kontrakt i jego dane pozostają w blockchainie.
+
+Cały katalog `ignition/deployments/` jest wykluczony z Gita, podobnie jak `.env`,
+`wallets/*.key`, `labels.json` i `ops/`. Na GitHub trafiają kod kontraktu i moduł wdrożenia,
+a każda osoba po pobraniu projektu tworzy własne konta i wdraża własny kontrakt.
 
 ## Aplikacja (CLI)
 
@@ -139,7 +213,8 @@ send ops/A2-alice-bob.json          # T8: REJECTED – nonce zużyty
 ## Przed prezentacją
 
 ```bash
-npm run deploy -- --reset      # nowy, pusty kontrakt (czysty stan); zaktualizuj GIFTCARDS_ADDRESS
+# Najpierw wyczyść GIFTCARDS_ADDRESS w .env lub zaktualizuj je po deployu.
+npm run deploy -- --reset      # nowy, pusty kontrakt (czysty stan)
 npm run verify                 # publikacja kodu nowego kontraktu
 npm run check                  # oba RPC działają, konta mają środki
 ```

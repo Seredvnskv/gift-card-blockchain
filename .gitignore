@@ -9,8 +9,8 @@ dist/
 .env
 wallets/*.key
 
-# Deploye na sieć lokalną
-ignition/deployments/chain-31337/
+# Lokalne dane wdrożeń (adresy, dzienniki i build-info dla każdej sieci)
+ignition/deployments/
 
 # Lokalne mapowanie etykiet A1…A5 na uuid (pomocniczy widok, nie źródło prawdy)
 labels.json

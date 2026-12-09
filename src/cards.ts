@@ -89,22 +89,6 @@ export function issue(issuer: Actor, uuid: Hex, recipient: UserName, value: bigi
   });
 }
 
-export function transfer(from: UserName, uuid: Hex, to: UserName) {
-  const wallet = walletFor(from);
-  return execute(async () => {
-    const { request } = await readFresh((blockNumber) =>
-      publicClient.simulateContract({
-        ...contract(),
-        functionName: "transfer",
-        args: [uuid, addressOf(to)],
-        account: wallet.account,
-        blockNumber,
-      }),
-    );
-    return wallet.writeContract({ ...request, nonce: await freshNonce(wallet.account.address) });
-  });
-}
-
 export function redeem(by: UserName, uuid: Hex) {
   const wallet = walletFor(by);
   return execute(async () => {

@@ -1,22 +1,21 @@
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { type Hex } from "viem";
-import { type CardState, type OpResult, getCard, getCardAfter, issue, redeem, transfer, txUrl } from "./cards.ts";
+import { type CardState, type OpResult, getCard, getCardAfter, issue, redeem, txUrl } from "./cards.ts";
 import { chain, giftCardsAddress, isUser, type UserName } from "./chain.ts";
 import { allLabels, labelOf, newUuid, resolveCard, saveLabel } from "./labels.ts";
-import { inspectOp, loadOp, sendSigned, sendUnsigned, signTransfer } from "./signed.ts";
+import { inspectOp, lastOpFile, loadOp, saveLastOp, sendSigned, sendUnsigned, signTransfer } from "./signed.ts";
 
 const USAGE = `Polecenia:
   issue <etykieta> <odbiorca> [--value <PLN>]   wydanie nowej karty (podpisuje deployer)
-  transfer <karta> <od> <do>                    <od> podpisuje przekazanie karty do <do>
+  transfer <karta> <od> <do>                    <od> podpisuje transfer swoim kluczem, zapis do ops/ i wysłanie
+  transfer <karta> <od> <do> --unsigned         próba transferu bez podpisu <od>
   redeem <karta> <użytkownik>                   wykorzystanie karty
   show <karta>                                  stan karty
   list                                          wszystkie etykiety i stan kart
 
-  sign transfer <karta> <od> <do>               <od> podpisuje transfer i zapisuje go do pliku (bez wysyłania)
-  send <plik>                                   wysyła zapisaną podpisaną operację (replay)
-  inspect <plik>                                kto podpisał operację z pliku (weryfikacja podpisu)
-  unsigned transfer <karta> <od> <do>           próba transferu bez podpisu <od>
+  replay [plik]                                 ponowne wysłanie tej samej podpisanej operacji (domyślnie ostatniej)
+  inspect [plik]                                kto podpisał operację (domyślnie ostatnią) – adres z podpisu
   help                                          pomoc
   exit                                          wyjście
 
@@ -66,7 +65,7 @@ async function runCommand(tokens: string[]) {
   const { positionals, values } = parseArgs({
     args: tokens,
     allowPositionals: true,
-    options: { value: { type: "string", default: "100" } },
+    options: { value: { type: "string", default: "100" }, unsigned: { type: "boolean", default: false } },
   });
   const [command, ...rest] = positionals;
 
@@ -85,8 +84,19 @@ async function runCommand(tokens: string[]) {
     case "transfer": {
       const [card, from, to] = args(command, rest, 3);
       const uuid = resolveCard(card);
-      console.log(`TRANSFER ${card}: ${user(from)} podpisuje przekazanie do ${user(to)}`);
-      await report(await transfer(user(from), uuid, user(to)), uuid);
+      if (values.unsigned) {
+        console.log(`TRANSFER ${card}: ${user(from)} -> ${user(to)} BEZ podpisu ${from} (prosimy węzeł RPC, żeby wysłał ją bez klucza)`);
+        await report(await sendUnsigned(user(from), uuid, user(to)), uuid);
+        break;
+      }
+      console.log(`TRANSFER ${card}: ${user(from)} -> ${user(to)}, podpis kluczem wallets/${from}.key`);
+      const file = await signTransfer(user(from), uuid, user(to), card);
+      const op = loadOp(file);
+      const { signerName } = await inspectOp(op);
+      console.log(`  zapisano operację z podpisem: ${file} (nonce ${op.nonce})`);
+      console.log(`  podpisane przez: ${signerName}  <- adres odzyskany z podpisu`);
+      saveLastOp(file);
+      await report(await sendSigned(op), uuid);
       break;
     }
     case "redeem": {
@@ -110,43 +120,24 @@ async function runCommand(tokens: string[]) {
       }
       break;
     }
-    case "sign": {
-      const [kind, card, from, to] = args(command, rest, 4);
-      if (kind !== "transfer") throw new Error("Obsługiwane: sign transfer <karta> <od> <do>");
-      const uuid = resolveCard(card);
-      console.log(`SIGN ${card}: ${user(from)} podpisuje transfer do ${user(to)} swoim kluczem (wallets/${from}.key)`);
-      const file = await signTransfer(user(from), uuid, user(to), card);
+    case "replay": {
+      const [file = lastOpFile()] = args(command, rest, 0, 1);
       const op = loadOp(file);
-      console.log(`
-Zapisano podpisaną operację: ${file}`);
+      if (op.kontrakt.toLowerCase() !== giftCardsAddress().toLowerCase())
+        throw new Error(`Operacja ${file} jest podpisana dla innego kontraktu (${op.kontrakt}) – wykonaj transfer ponownie`);
+      console.log(`REPLAY ${file}: ${op.opis} – te same bajty i ten sam podpis, bez nowego podpisywania`);
       console.log(`  nonce: ${op.nonce}, hash: ${op.hash}`);
-      console.log(`  Nic nie zostało wysłane. Wyślij: send ${file}`);
-      console.log(`  Uwaga: do tego czasu ${from} nie może wysyłać innych transakcji (zmieniłby się nonce).`);
-      break;
-    }
-    case "send": {
-      const [file] = args(command, rest, 1);
-      const op = loadOp(file);
-      console.log(`SEND ${file}: ${op.opis} (nonce ${op.nonce}, hash ${op.hash})`);
       await report(await sendSigned(op), op.uuid);
       break;
     }
     case "inspect": {
-      const [file] = args(command, rest, 1);
+      const [file = lastOpFile()] = args(command, rest, 0, 1);
       const info = await inspectOp(loadOp(file));
       console.log(`Operacja z pliku ${file}:`);
       console.log(`  wywołanie:        ${info.call}`);
       console.log(`  kontrakt:         ${info.to}`);
       console.log(`  nonce / chainId:  ${info.nonce} / ${info.chainId}`);
       console.log(`  podpisane przez:  ${info.signerName} (${info.signer})  <- adres odzyskany z podpisu ECDSA`);
-      break;
-    }
-    case "unsigned": {
-      const [kind, card, from, to] = args(command, rest, 4);
-      if (kind !== "transfer") throw new Error("Obsługiwane: unsigned transfer <karta> <od> <do>");
-      const uuid = resolveCard(card);
-      console.log(`UNSIGNED ${card}: transfer od ${user(from)} do ${user(to)} BEZ podpisu ${from}`);
-      await report(await sendUnsigned(user(from), uuid, user(to)), uuid);
       break;
     }
     case "help":
@@ -180,8 +171,8 @@ function printCard(card: CardState | null) {
   console.log(`  wartość:    ${card.value} PLN`);
 }
 
-function args(command: string, list: string[], count: number): string[] {
-  if (list.length !== count) throw new Error(`Złe argumenty polecenia „${command}”.\n\n${USAGE}`);
+function args(command: string, list: string[], min: number, max = min): string[] {
+  if (list.length < min || list.length > max) throw new Error(`Złe argumenty polecenia „${command}”.\n\n${USAGE}`);
   return list;
 }
 

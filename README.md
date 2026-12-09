@@ -29,8 +29,8 @@ test/GiftCards.ts              testy jednostkowe R1–R6 na lokalnym łańcuchu
 ignition/modules/GiftCards.ts  moduł deployu
 
 src/cli.ts                     interfejs: polecenia, wypisywanie SUCCESS / REJECTED
-src/cards.ts                   operacje na kontrakcie: odczyt, issue, transfer, redeem
-src/signed.ts                  podpisane operacje: sign, send, inspect, unsigned (R7, R8)
+src/cards.ts                   operacje na kontrakcie: odczyt, issue, redeem
+src/signed.ts                  transfer z podpisem: podpis, zapis do ops/, wysłanie, replay, inspect (R7, R8)
 src/chain.ts                   klienci viem: 2 RPC z fallbackiem, portfele użytkowników
 src/labels.ts                  etykiety A1… ↔ uuid kart (labels.json)
 
@@ -151,25 +151,23 @@ npm run -s cli -- show A1                   # albo pojedyncze polecenie
 
 W trybie interaktywnym można wkleić kilka poleceń naraz: wykonają się po kolei.
 
-Operacje podstawowe (`src/cards.ts`):
+Operacje (`src/cards.ts`, `src/signed.ts`):
 
 | Polecenie | Co robi |
 |-----------|---------|
 | `issue <etykieta> <odbiorca> [--value <PLN>]` | deployer („sklep”) wydaje nową kartę; etykieta (np. `A1`) to skrót do jej uuid |
-| `transfer <karta> <od> <do>` | `<od>` podpisuje przekazanie karty do `<do>` |
+| `transfer <karta> <od> <do>` | `<od>` podpisuje transfer swoim kluczem (`wallets/<od>.key`), operacja z podpisem trafia do `ops/*.json` i jest wysyłana do sieci |
+| `transfer <karta> <od> <do> --unsigned` | próba transferu bez podpisu `<od>` (`eth_sendTransaction`), RPC odrzuca |
 | `redeem <karta> <użytkownik>` | wykorzystanie karty |
+| `replay [plik]` | wysyła ponownie dokładnie tę samą podpisaną operację (domyślnie ostatnią), bez nowego podpisu (T8) |
+| `inspect [plik]` | odzyskuje z podpisu adres podpisującego, tak jak sieć ustala `msg.sender` (domyślnie ostatnia operacja) |
 | `show <karta>` | aktualny stan karty odczytany z blockchaina |
 | `list` | wszystkie etykiety i stan ich kart |
 | `help` / `exit` | pomoc / wyjście |
 
-Podpisane operacje (R7/R8, `src/signed.ts`):
-
-| Polecenie | Co robi |
-|-----------|---------|
-| `sign transfer <karta> <od> <do>` | `<od>` podpisuje transfer swoim kluczem i zapisuje go do `ops/*.json`, bez wysyłania |
-| `send <plik>` | wysyła dokładnie tę podpisaną transakcję; ponowne wysłanie = próba powtórki (T8) |
-| `inspect <plik>` | odzyskuje z podpisu adres podpisującego (tak jak sieć ustala `msg.sender`) |
-| `unsigned transfer <karta> <od> <do>` | próba transferu bez podpisu `<od>` (`eth_sendTransaction`), RPC odrzuca |
+Każdy `transfer` jest prawdziwą podpisaną transakcją, więc także odrzucone próby (T4, T6, T7)
+trafiają do bloku i są widoczne w explorerze ze statusem *Fail*. Kosztuje to trochę testowego gazu
+i trwa około jednego bloku (~12 s).
 
 `<karta>` to etykieta (np. `A1`) albo pełny uuid `0x…`. Użytkownicy: `alice`, `bob`, `charlie`.
 Każda operacja kończy się wynikiem **SUCCESS** albo **REJECTED** (z powodem) i aktualnym stanem karty.
@@ -182,23 +180,27 @@ Scenariusz T1–T6:
 issue A1 alice                      # T1: SUCCESS – A1 należy do alice, ACTIVE
 show A1                             # T2: właściciel alice
 transfer A1 alice bob               # T3: SUCCESS – A1 należy do bob
-transfer A1 charlie charlie         # T4: REJECTED – NotCardOwner, nadal bob
+transfer A1 charlie charlie         # T4: REJECTED w bloku – NotCardOwner, nadal bob
 redeem A1 bob                       # T5: SUCCESS – status REDEEMED
 redeem A1 bob                       # T6: REJECTED – CardAlreadyRedeemed
-transfer A1 bob charlie             # T6: REJECTED – CardAlreadyRedeemed, nadal bob
+transfer A1 bob charlie             # T6: REJECTED w bloku – CardAlreadyRedeemed, nadal bob
 ```
 
 Scenariusz T7–T8:
 
 ```
 issue A2 alice
-unsigned transfer A2 alice bob      # REJECTED – brak podpisu
-transfer A2 charlie bob             # REJECTED – NotCardOwner (podpis Charliego)
-sign transfer A2 alice bob          # zapis ops/A2-alice-bob.json
-inspect ops/A2-alice-bob.json       # podpisane przez: alice
-send ops/A2-alice-bob.json          # SUCCESS – A2 należy do bob
-send ops/A2-alice-bob.json          # T8: REJECTED – nonce zużyty
+transfer A2 alice bob --unsigned    # REJECTED – brak podpisu Alice, A2 nadal u alice
+transfer A2 charlie bob             # REJECTED w bloku – podpis Charliego, NotCardOwner, A2 nadal u alice
+transfer A2 alice bob               # SUCCESS – podpis Alice, zapis ops/A2-alice-bob.json, A2 należy do bob
+inspect                             # podpisane przez: alice (adres odzyskany z podpisu)
+replay                              # T8: REJECTED – powtórka, ta transakcja jest już w bloku (nonce zużyty)
 ```
+
+Transakcja Charliego trafia do sieci: węzły weryfikują podpis (nadawca = Charlie), a kontrakt
+odrzuca ją, bo `msg.sender` nie jest właścicielem (`GiftCards.sol`, `activeOwnedCard`).
+Plik `ops/A2-alice-bob.json` zawiera dokładną treść operacji i podpis Alice (bez klucza prywatnego);
+`replay` wysyła te same bajty jeszcze raz.
 
 ## Zmienne w `.env`
 

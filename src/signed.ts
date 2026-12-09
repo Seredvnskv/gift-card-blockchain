@@ -11,7 +11,7 @@ import {
   parseTransaction,
   recoverTransactionAddress,
 } from "viem";
-import { type OpResult, addressOf, nameOf, txUrl } from "./cards.ts";
+import { type OpResult, addressOf, nameOf, revertReason, txUrl } from "./cards.ts";
 import {
   type UserName,
   chain,
@@ -75,21 +75,52 @@ export function loadOp(file: string): SignedOp {
   return JSON.parse(readFileSync(file, "utf8"));
 }
 
+const LAST_OP = `${OPS_DIR}/last`;
+
+export function saveLastOp(file: string) {
+  mkdirSync(OPS_DIR, { recursive: true });
+  writeFileSync(LAST_OP, file + "\n");
+}
+
+export function lastOpFile(): string {
+  if (!existsSync(LAST_OP)) throw new Error("Brak zapisanej operacji – najpierw wykonaj transfer");
+  return readFileSync(LAST_OP, "utf8").trim();
+}
+
 export async function sendSigned(op: SignedOp): Promise<OpResult> {
   let hash: Hash;
   try {
     hash = await publicClient.sendRawTransaction({ serializedTransaction: op.podpisanaTransakcja });
   } catch (err) {
-    const reason = rpcRejection(err);
-    if (reason) return { ok: false, reason };
-    throw err;
+    const minedIn = await minedBlock(op.hash);
+    return { ok: false, reason: rpcRejection(err, minedIn), hash: minedIn !== null ? op.hash : undefined };
   }
 
   console.log(`  tx wysłana: ${txUrl(hash)}`);
   console.log("  czekam na potwierdzenie w bloku…");
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status === "success") return { ok: true, hash, blockNumber: receipt.blockNumber };
-  return { ok: false, reason: "kontrakt odrzucił transakcję w bloku (szczegóły w explorerze)", hash };
+  const why = await revertReasonInBlock(op, receipt.blockNumber);
+  return { ok: false, reason: `kontrakt odrzucił transakcję w bloku ${receipt.blockNumber}${why ? `: ${why}` : ""}`, hash };
+}
+
+async function revertReasonInBlock(op: SignedOp, blockNumber: bigint): Promise<string | null> {
+  const tx = parseTransaction(op.podpisanaTransakcja);
+  const abi = giftCardsAbi();
+  try {
+    const { functionName, args } = decodeFunctionData({ abi, data: tx.data ?? "0x" });
+    await publicClient.simulateContract({
+      address: tx.to!,
+      abi,
+      functionName,
+      args,
+      account: op.podpisujacy,
+      blockNumber: blockNumber - 1n,
+    } as never);
+    return null;
+  } catch (err) {
+    return revertReason(err);
+  }
 }
 
 
@@ -123,12 +154,22 @@ export async function inspectOp(op: SignedOp) {
   };
 }
 
-function rpcRejection(err: unknown): string | null {
-  const text = err instanceof BaseError ? `${err.details} ${err.shortMessage}` : String(err);
+function rpcRejection(err: unknown, minedIn: bigint | null): string {
+  const text = err instanceof BaseError ? err.details || err.shortMessage : String(err);
+  if (minedIn !== null)
+    return `powtórka – ta operacja z tym podpisem została już wykonana w bloku ${minedIn}, nonce zużyty (sieć: ${text})`;
   if (/nonce too low|nonce.*(used|already)|already been used/i.test(text))
-    return "nonce zużyty – ta operacja z tym podpisem została już wykonana (powtórka odrzucona)";
+    return `nonce zużyty – konto wykonało już inną transakcję z tym nonce (sieć: ${text})`;
   if (/already known|known transaction|already imported/i.test(text))
-    return "dokładnie ta sama transakcja już czeka w sieci (duplikat odrzucony)";
-  if (/invalid (sender|signature)/i.test(text)) return "nieprawidłowy podpis";
-  return null;
+    return `dokładnie ta sama transakcja już czeka w sieci, duplikat odrzucony (sieć: ${text})`;
+  if (/invalid (sender|signature)/i.test(text)) return `nieprawidłowy podpis (sieć: ${text})`;
+  return `sieć odrzuciła transakcję (${text})`;
+}
+
+async function minedBlock(hash: Hash): Promise<bigint | null> {
+  try {
+    return (await publicClient.getTransactionReceipt({ hash })).blockNumber;
+  } catch {
+    return null;
+  }
 }

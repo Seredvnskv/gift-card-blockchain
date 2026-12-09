@@ -1,0 +1,49 @@
+{
+  "_format": "hh3-sol-build-info-1",
+  "id": "solc-0_8_28-d4443577f2efcbeee4bced8505dd0617a4deb5d8",
+  "solcVersion": "0.8.28",
+  "solcLongVersion": "0.8.28+commit.7893614a",
+  "compilerType": "solc",
+  "toolVersions": {
+    "hardhat": "3.24.0"
+  },
+  "userSourceNameMap": {
+    "contracts/GiftCards.sol": "project/contracts/GiftCards.sol"
+  },
+  "input": {
+    "language": "Solidity",
+    "settings": {
+      "evmVersion": "cancun",
+      "optimizer": {
+        "enabled": true,
+        "runs": 200
+      },
+      "outputSelection": {
+        "*": {
+          "": [
+            "ast"
+          ],
+          "*": [
+            "abi",
+            "evm.bytecode.linkReferences",
+            "evm.bytecode.object",
+            "evm.bytecode.opcodes",
+            "evm.bytecode.sourceMap",
+            "evm.deployedBytecode.immutableReferences",
+            "evm.deployedBytecode.linkReferences",
+            "evm.deployedBytecode.object",
+            "evm.deployedBytecode.opcodes",
+            "evm.deployedBytecode.sourceMap",
+            "evm.methodIdentifiers"
+          ]
+        }
+      },
+      "remappings": []
+    },
+    "sources": {
+      "project/contracts/GiftCards.sol": {
+        "content": "// SPDX-License-Identifier: MIT\r\npragma solidity 0.8.28;\r\n\r\n/// @notice One-use gift cards with ownership and history stored on-chain.\r\n/// @dev Issuance is public for the course demonstration; no payments are handled.\r\ncontract GiftCards {\r\n    enum Status { ACTIVE, REDEEMED }\r\n\r\n    struct Card {\r\n        bytes32 uuid;\r\n        address owner;\r\n        Status status;\r\n        uint256 value;\r\n    }\r\n\r\n    mapping(bytes32 => Card) private cards;\r\n\r\n    error InvalidUuid();\r\n    error InvalidRecipient();\r\n    error CardAlreadyExists(bytes32 uuid);\r\n    error CardNotFound(bytes32 uuid);\r\n    error NotCardOwner(address caller, address owner);\r\n    error CardAlreadyRedeemed(bytes32 uuid);\r\n    error InvalidValue();\r\n\r\n    // The operation ID is supplied by the blockchain: transaction hash + log index.\r\n    event Issued(bytes32 indexed uuid, address indexed issuer, address indexed recipient, uint256 value);\r\n    event Transferred(bytes32 indexed uuid, address indexed from, address indexed to);\r\n    event Redeemed(bytes32 indexed uuid, address indexed owner);\r\n\r\n    /// @param value Positive informational denomination in PLN.\r\n    function issue(bytes32 uuid, address recipient, uint256 value) external {\r\n        if (uuid == bytes32(0)) revert InvalidUuid();\r\n        if (recipient == address(0)) revert InvalidRecipient();\r\n        if (cards[uuid].owner != address(0)) revert CardAlreadyExists(uuid);\r\n        if (value <= 0) revert InvalidValue();\r\n\r\n        cards[uuid] = Card(uuid, recipient, Status.ACTIVE, value);\r\n        emit Issued(uuid, msg.sender, recipient, value);\r\n    }\r\n\r\n    function transfer(bytes32 uuid, address recipient) external {\r\n        Card storage card = activeOwnedCard(uuid);\r\n        if (recipient == address(0)) revert InvalidRecipient();\r\n\r\n        address previousOwner = card.owner;\r\n        card.owner = recipient;\r\n        emit Transferred(uuid, previousOwner, recipient);\r\n    }\r\n\r\n    function redeem(bytes32 uuid) external {\r\n        Card storage card = activeOwnedCard(uuid);\r\n        card.status = Status.REDEEMED;\r\n        emit Redeemed(uuid, card.owner);\r\n    }\r\n\r\n    function getCard(bytes32 uuid) external view returns (Card memory) {\r\n        return existingCard(uuid);\r\n    }\r\n\r\n    function existingCard(bytes32 uuid) private view returns (Card storage card) {\r\n        card = cards[uuid];\r\n        if (card.owner == address(0)) revert CardNotFound(uuid);\r\n    }\r\n\r\n    function activeOwnedCard(bytes32 uuid) private view returns (Card storage card) {\r\n        card = existingCard(uuid);\r\n        if (msg.sender != card.owner) revert NotCardOwner(msg.sender, card.owner);\r\n        if (card.status == Status.REDEEMED) revert CardAlreadyRedeemed(uuid);\r\n    }\r\n}\r\n"
+      }
+    }
+  }
+}

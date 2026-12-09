@@ -1,25 +1,38 @@
 {
-  "name": "giftchain",
+  "name": "karty-blockchain",
   "version": "1.0.0",
-  "private": true,
-  "type": "module",
-  "engines": { "node": ">=26.14.0 <27" },
-  "scripts": {
-    "compile": "hardhat compile",
-    "test": "hardhat test",
-    "typecheck": "tsc --noEmit",
-    "node": "hardhat node --hostname 127.0.0.1",
-    "deploy": "hardhat run scripts/deploy.ts --network localhost",
-    "cards": "node scripts/cards.ts"
+  "description": "",
+  "directories": {
+    "doc": "docs"
   },
+  "scripts": {
+    "test": "hardhat test",
+    "compile": "hardhat build",
+    "typecheck": "tsc",
+    "accounts:create": "node scripts/create-accounts.ts",
+    "check": "node scripts/check-env.ts",
+    "node": "hardhat node",
+    "deploy": "hardhat ignition deploy ignition/modules/GiftCards.ts --network sepolia",
+    "deployer:create": "node scripts/create-deployer.ts",
+    "verify": "hardhat ignition verify chain-11155111 --network sepolia",
+    "cli": "node src/cli.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "private": "true",
   "devDependencies": {
-    "@nomicfoundation/hardhat-ethers": "4.0.3",
-    "@nomicfoundation/hardhat-mocha": "3.0.7",
-    "@types/mocha": "10.0.10",
-    "@types/node": "24.10.1",
-    "ethers": "6.16.0",
-    "hardhat": "3.0.15",
-    "mocha": "11.7.5",
-    "typescript": "5.9.3"
+    "@nomicfoundation/hardhat-toolbox-viem": "^5.0.7",
+    "@types/node": "^26.6.11",
+    "hardhat": "^3.24.0",
+    "typescript": "^7.0.2",
+    "viem": "^2.58.10"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }

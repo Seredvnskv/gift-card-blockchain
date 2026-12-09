@@ -14,13 +14,14 @@ import {
 import { type OpResult, addressOf, nameOf, revertReason, txUrl } from "./cards.ts";
 import {
   type UserName,
+  type Wallet,
   chain,
   freshNonce,
   giftCardsAbi,
   giftCardsAddress,
+  lastSendRpc,
   publicClient,
   transport,
-  walletFor,
 } from "./chain.ts";
 
 const OPS_DIR = "ops";
@@ -36,8 +37,18 @@ export type SignedOp = {
   podpisanaTransakcja: Hex;
 };
 
-export async function signTransfer(from: UserName, uuid: Hex, to: UserName, label: string): Promise<string> {
-  const wallet = walletFor(from);
+/**
+ * Podpisuje transfer portfelem użytkownika (odblokowanym jego hasłem) i zapisuje podpisaną
+ * transakcję do ops/. `nonce` można podać ręcznie (T13: dwie konfliktujące operacje z tym samym nonce).
+ */
+export async function signTransfer(
+  wallet: Wallet,
+  from: UserName,
+  uuid: Hex,
+  to: UserName,
+  label: string,
+  nonce?: number,
+): Promise<string> {
   const data = encodeFunctionData({ abi: giftCardsAbi(), functionName: "transfer", args: [uuid, addressOf(to)] });
 
   const request = await wallet.prepareTransactionRequest({
@@ -46,7 +57,7 @@ export async function signTransfer(from: UserName, uuid: Hex, to: UserName, labe
     to: giftCardsAddress(),
     data,
     gas: 100_000n,
-    nonce: await freshNonce(wallet.account.address),
+    nonce: nonce ?? (await freshNonce(wallet.account.address)),
   });
   request.maxFeePerGas = request.maxFeePerGas * 2n;
 
@@ -96,7 +107,7 @@ export async function sendSigned(op: SignedOp): Promise<OpResult> {
     return { ok: false, reason: rpcRejection(err, minedIn), hash: minedIn !== null ? op.hash : undefined };
   }
 
-  console.log(`  tx wysłana: ${txUrl(hash)}`);
+  console.log(`  tx wysłana przez ${lastSendRpc() ?? "RPC"}: ${txUrl(hash)}`);
   console.log("  czekam na potwierdzenie w bloku…");
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status === "success") return { ok: true, hash, blockNumber: receipt.blockNumber };

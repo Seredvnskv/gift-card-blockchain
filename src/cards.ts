@@ -4,19 +4,22 @@ import {
   type Hex,
   BaseError,
   ContractFunctionRevertedError,
-  isAddressEqual,
 } from "viem";
 import {
-  type Actor,
-  USERS,
   type UserName,
+  type Wallet,
+  deployerWallet,
   freshNonce,
   giftCardsAbi,
   giftCardsAddress,
+  lastSendRpc,
   publicClient,
   readFresh,
-  walletFor,
+  type rpcClients,
 } from "./chain.ts";
+import { addressOf, nameOf } from "./users.ts";
+
+export { addressOf, nameOf };
 
 export const STATUS = ["ACTIVE", "REDEEMED"] as const;
 
@@ -31,18 +34,6 @@ export type CardState = {
 export type OpResult =
   | { ok: true; hash: Hash; blockNumber: bigint }
   | { ok: false; reason: string; hash?: Hash };
-
-
-export function addressOf(who: Actor): Address {
-  return walletFor(who).account.address;
-}
-
-export function nameOf(address: Address): string {
-  for (const who of [...USERS, "deployer"] as const) {
-    if (isAddressEqual(address, addressOf(who))) return who;
-  }
-  return address;
-}
 
 /**
  * Stan karty albo `null`, jeśli nie istnieje. Odczyt w świeżym bloku (patrz readFresh w chain.ts),
@@ -68,13 +59,36 @@ export async function getCard(uuid: Hex, minBlock?: bigint): Promise<CardState |
   }
 }
 
+/**
+ * Stan karty odczytany wyłącznie przez jedno, wskazane RPC (bez fallbacku) – do porównania
+ * niezależnych źródeł (R11). Zwraca numer bloku, w którym czytano, i stan albo `null` (brak karty).
+ */
+export async function getCardVia(client: (typeof rpcClients)[number], uuid: Hex) {
+  const blockNumber = await client.getBlockNumber({ cacheTime: 0 });
+  try {
+    const card = await client.readContract({ ...contract(), functionName: "getCard", args: [uuid], blockNumber });
+    const state: CardState = {
+      uuid: card.uuid,
+      owner: card.owner,
+      ownerName: nameOf(card.owner),
+      status: STATUS[card.status],
+      value: card.value,
+    };
+    return { blockNumber, card: state };
+  } catch (err) {
+    if (revertReason(err)?.startsWith("CardNotFound")) return { blockNumber, card: null };
+    throw err;
+  }
+}
+
 /** Stan karty zaraz po operacji zapisanej w bloku `blockNumber`. */
 export function getCardAfter(uuid: Hex, blockNumber: bigint) {
   return getCard(uuid, blockNumber);
 }
 
-export function issue(issuer: Actor, uuid: Hex, recipient: UserName, value: bigint) {
-  const wallet = walletFor(issuer);
+/** Wydanie karty – podpisuje deployer („sklep”). */
+export function issue(uuid: Hex, recipient: UserName, value: bigint) {
+  const wallet = deployerWallet();
   return execute(async () => {
     const { request } = await readFresh((blockNumber) =>
       publicClient.simulateContract({
@@ -89,8 +103,8 @@ export function issue(issuer: Actor, uuid: Hex, recipient: UserName, value: bigi
   });
 }
 
-export function redeem(by: UserName, uuid: Hex) {
-  const wallet = walletFor(by);
+/** Wykorzystanie karty – podpisuje portfel użytkownika odblokowany jego hasłem. */
+export function redeem(wallet: Wallet, uuid: Hex) {
   return execute(async () => {
     const { request } = await readFresh((blockNumber) =>
       publicClient.simulateContract({
@@ -115,7 +129,7 @@ async function execute(simulateAndSend: () => Promise<Hash>): Promise<OpResult> 
     throw err;
   }
 
-  console.log(`  tx wysłana: ${txUrl(hash)}`);
+  console.log(`  tx wysłana przez ${lastSendRpc() ?? "RPC"}: ${txUrl(hash)}`);
   console.log("  czekam na potwierdzenie w bloku…");
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status === "success") return { ok: true, hash, blockNumber: receipt.blockNumber };

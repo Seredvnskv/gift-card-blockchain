@@ -1,6 +1,7 @@
 import { type Hex, formatEther } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USERS, chain, rpcClients, rpcUrls, walletFor } from "../src/chain.ts";
+import { USERS, chain, rpcClients, rpcUrls } from "../src/chain.ts";
+import { addressOf } from "../src/users.ts";
 
 console.log(`Sieć: ${chain.name} (chainId ${chain.id})\n`);
 
@@ -26,7 +27,7 @@ if (/^0x[0-9a-fA-F]{64}$/.test(deployerKey)) {
 }
 for (const user of USERS) {
   try {
-    const { address } = walletFor(user).account;
+    const address = addressOf(user);
     const balance = await rpcClients[0].getBalance({ address });
     console.log(`${user.padEnd(8)} ${address}  ${formatEther(balance)} ETH`);
   } catch (e) {

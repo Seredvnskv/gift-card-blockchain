@@ -9,7 +9,6 @@
     "test": "hardhat test",
     "compile": "hardhat build",
     "typecheck": "tsc",
-    "accounts:create": "node scripts/create-accounts.ts",
     "check": "node scripts/check-env.ts",
     "verify-card": "node scripts/verify-card.ts",
     "node": "hardhat node",

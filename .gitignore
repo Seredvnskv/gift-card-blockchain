@@ -7,7 +7,11 @@ dist/
 
 # Sekrety
 .env
+# Stare, jawne klucze – do migracji: wallet import <użytkownik> wallets/<użytkownik>.key
 wallets/*.key
+
+# Publiczne adresy użytkowników tej instalacji (portfele z kluczami są poza projektem)
+users.json
 
 # Lokalne dane wdrożeń (adresy, dzienniki i build-info dla każdej sieci)
 ignition/deployments/

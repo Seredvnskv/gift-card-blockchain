@@ -1,13 +1,20 @@
+/**
+ * T10 / R10 – weryfikacja stanu karty bez aplikacji: jedno surowe zapytanie JSON-RPC `eth_call`
+ * (getCard) do RPC 2 (inny dostawca niż główne RPC aplikacji), bez importów z src/.
+ * Stan pochodzi wyłącznie z blockchaina. Porównanie dwóch źródeł (T11) robi `compare` w CLI.
+ *
+ *   npm run -s verify-card -- A3
+ *   npm run -s verify-card -- 0x<uuid>
+ */
 import "dotenv/config";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { privateKeyToAccount } from "viem/accounts";
 
-const GET_CARD_SELECTOR = "0x62bd42db";
-const STATUS = ["ACTIVE", "REDEEMED"];
+const GET_CARD_SELECTOR = "0x62bd42db"; // pierwsze 4 bajty keccak256("getCard(bytes32)")
+const STATUS = ["ACTIVE", "REDEEMED"]; // enum Status { ACTIVE, REDEEMED } w GiftCards.sol
 
 const ref = process.argv[2];
-if (!ref) {
+if (!ref || process.argv.length > 3) {
   console.error("Użycie: npm run -s verify-card -- <etykieta np. A3 | uuid 0x…>");
   process.exit(1);
 }
@@ -15,22 +22,30 @@ if (!ref) {
 const contract = contractAddress();
 const uuid = resolveUuid(ref, contract);
 const names = knownNames();
-const rpcUrls = [process.env.RPC_URL_1, process.env.RPC_URL_2].filter((url): url is string => !!url);
+const url = process.env.RPC_URL_2 ?? process.env.RPC_URL_1;
+if (!url) throw new Error("Brak RPC_URL_2 / RPC_URL_1 w .env");
 
-console.log(`Niezależna weryfikacja karty ${ref} – bezpośredni odczyt z blockchaina (eth_call), bez aplikacji`);
+console.log(`Niezależna weryfikacja (T10) – karta ${ref} odczytana z blockchaina jednym zapytaniem, bez aplikacji`);
 console.log(`  kontrakt: ${contract}`);
-console.log(`  uuid:     ${uuid}\n`);
+console.log(`  uuid:     ${uuid}
+`);
 
-const results: string[] = [];
-for (const [i, url] of rpcUrls.entries()) {
-  const host = new URL(url).host;
-  console.log(`RPC ${i + 1} (${host})`);
+const result = await readCard(process.env.RPC_URL_2 ? "RPC 2" : "RPC 1", url);
+process.exit(result === null ? 1 : 0);
+
+/**
+ * Odczyt stanu karty z jednego RPC i wypisanie go. Zwraca opis stanu do porównania
+ * („<owner> <status>” albo „brak karty”) lub null, gdy RPC nie odpowiedziało.
+ */
+async function readCard(name: string, url: string): Promise<string | null> {
+  console.log(`${name} (${new URL(url).host})`);
   try {
     const block = BigInt(await rpc(url, "eth_blockNumber", []));
     const data = GET_CARD_SELECTOR + uuid.slice(2);
     console.log(`  zapytanie: eth_call { to: ${contract}, data: ${data.slice(0, 18)}… } w bloku ${block}`);
     const raw = await rpc(url, "eth_call", [{ to: contract, data }, `0x${block.toString(16)}`]);
 
+    // Odpowiedź: 4 słowa po 32 bajty – uuid, owner, status, value.
     const word = (n: number) => raw.slice(2 + n * 64, 2 + (n + 1) * 64);
     const owner = `0x${word(1).slice(24)}`;
     const status = STATUS[Number(BigInt(`0x${word(2)}`))] ?? `nieznany (${word(2)})`;
@@ -40,25 +55,16 @@ for (const [i, url] of rpcUrls.entries()) {
     console.log(`  właściciel: ${ownerName ? `${ownerName} ` : ""}(${owner})`);
     console.log(`  status:     ${status}`);
     console.log(`  wartość:    ${value} PLN\n`);
-    results.push(`${owner.toLowerCase()} ${status}`);
+    return `${owner.toLowerCase()} ${status}`;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const notFound = /revert/i.test(message);
-    console.log(`  ${notFound ? "karta nie istnieje (kontrakt odrzucił getCard)" : `RPC niedostępne: ${message}`}\n`);
-    results.push(notFound ? "brak karty" : "");
+    if (/revert/i.test(message)) {
+      console.log("  karta nie istnieje (kontrakt odrzucił getCard)\n");
+      return "brak karty";
+    }
+    console.log(`  RPC niedostępne: ${message}\n`);
+    return null;
   }
-}
-
-const answered = results.filter(Boolean);
-if (answered.length === 0) {
-  console.log("WYNIK: żadne RPC nie odpowiedziało");
-  process.exit(1);
-}
-if (new Set(answered).size === 1) {
-  console.log(`WYNIK: ZGODNE – ${answered.length === 1 ? "jedno źródło odpowiedziało" : "oba źródła wskazują ten sam stan"}`);
-} else {
-  console.log("WYNIK: NIEZGODNE – źródła wskazują różny stan");
-  process.exit(1);
 }
 
 async function rpc(url: string, method: string, params: unknown[]): Promise<string> {
@@ -91,13 +97,9 @@ function resolveUuid(ref: string, contract: string): string {
   return labels[ref];
 }
 
+/** Adres → alice/bob/charlie z users.json (tylko publiczne adresy, do czytelnego opisu). */
 function knownNames(): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const user of ["alice", "bob", "charlie"]) {
-    const file = fileURLToPath(new URL(`../wallets/${user}.key`, import.meta.url));
-    if (!existsSync(file)) continue;
-    const key = readFileSync(file, "utf8").trim() as `0x${string}`;
-    map.set(privateKeyToAccount(key).address.toLowerCase(), user);
-  }
-  return map;
+  const file = fileURLToPath(new URL("../users.json", import.meta.url));
+  const users: Record<string, string> = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  return new Map(Object.entries(users).map(([user, address]) => [address.toLowerCase(), user]));
 }

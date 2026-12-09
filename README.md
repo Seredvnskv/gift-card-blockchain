@@ -32,15 +32,15 @@ src/cli.ts                     interfejs: polecenia, wypisywanie SUCCESS / REJEC
 src/cards.ts                   operacje na kontrakcie: odczyt, issue, redeem
 src/signed.ts                  transfer z podpisem: podpis, zapis do ops/, wysłanie, replay, inspect (R7, R8)
 src/history.ts                 historia karty ze zdarzeń kontraktu (R9)
-src/chain.ts                   klienci viem: 2 RPC z fallbackiem, portfele użytkowników
+src/chain.ts                   klienci viem: 2 RPC z fallbackiem, portfel deployera
+src/keystore.ts                portfele użytkowników zaszyfrowane hasłem (R7)
+src/users.ts                   publiczne adresy użytkowników (users.json)
 src/labels.ts                  etykiety A1… ↔ uuid kart (labels.json)
 
-scripts/create-accounts.ts     generuje klucze Alice/Bob/Charlie w wallets/*.key
 scripts/create-deployer.ts     generuje klucz deployera do .env
 scripts/check-env.ts           sprawdza oba RPC i saldo gas użytkowników
-scripts/verify-card.ts         niezależny odczyt stanu karty przez oba RPC, bez CLI (T10, T11)
+scripts/verify-card.ts         odczyt stanu karty bez CLI, jednym zapytaniem eth_call do RPC 2 (T10)
 
-wallets/                       lokalne klucze prywatne użytkowników (gitignored)
 ops/                           zapisane podpisane operacje (gitignored)
 ```
 
@@ -66,12 +66,16 @@ Nie trzeba osobno uruchamiać `npm run node`.
 
 ```bash
 npm run deployer:create
-npm run accounts:create
+npm run -s cli -- wallet create alice
+npm run -s cli -- wallet create bob
+npm run -s cli -- wallet create charlie
 ```
 
 Pierwsze polecenie automatycznie kopiuje `.env.example` do `.env`, jeśli plik nie istnieje,
-i zapisuje w nim nowy klucz deployera. Drugie tworzy klucze Alice, Boba i Charliego
-w `wallets/*.key`. Ponowne wykonanie tych poleceń zachowuje istniejące klucze.
+i zapisuje w nim nowy klucz deployera. Kolejne tworzą portfele Alice, Boba i Charliego:
+każdy pyta o hasło użytkownika (wpisywane bez wyświetlania) i zapisuje klucz
+zaszyfrowany tym hasłem poza projektem (zob. „Klucze użytkowników (R7)”). Istniejącego portfela
+polecenie nie nadpisuje.
 
 W pliku `.env`:
 
@@ -82,7 +86,7 @@ W pliku `.env`:
 - `ETHERSCAN_API_KEY` możesz pozostawić puste, jeśli nie weryfikujesz kodu w explorerze.
 
 Klucz API dostawcy RPC to inna wartość niż klucz prywatny portfela.
-`.env` i `wallets/*.key` są wykluczone z Gita — zachowaj je lokalnie.
+`.env` jest wykluczony z Gita — zachowaj go lokalnie. Portfele użytkowników leżą poza projektem.
 
 ### 3. Zasilenie kont
 
@@ -141,8 +145,34 @@ CLI odczyta adres nowego wdrożenia. Jeśli wpisujesz adres ręcznie do `.env`, 
 go po deployu. Poprzedni kontrakt i jego dane pozostają w blockchainie.
 
 Cały katalog `ignition/deployments/` jest wykluczony z Gita, podobnie jak `.env`,
-`wallets/*.key`, `labels.json` i `ops/`. Na GitHub trafiają kod kontraktu i moduł wdrożenia,
+`users.json`, `labels.json` i `ops/`. Na GitHub trafiają kod kontraktu i moduł wdrożenia,
 a każda osoba po pobraniu projektu tworzy własne konta i wdraża własny kontrakt.
+
+## Klucze użytkowników (R7)
+
+Aplikacja nie przechowuje kluczy Alice, Boba ani Charliego i zna tylko ich publiczne adresy
+(`users.json`). Klucz każdego użytkownika jest w jego portfelu:
+
+- plik `~/.giftcards-wallet/<użytkownik>.json` (Windows: `C:\Users\<konto>\.giftcards-wallet\`), poza projektem;
+- klucz jest zaszyfrowany hasłem użytkownika w standardowym formacie keystore v3
+  (scrypt + AES-128-CTR, ten sam co geth i MetaMask); w pliku jawny jest tylko adres;
+- przy `transfer`, `redeem` i `sign` CLI pyta o hasło (bez wyświetlania), odszyfrowuje klucz
+  tylko w pamięci na czas podpisu i niczego nie zapisuje.
+
+Administrator (deployer) ma tylko swój klucz w `.env`, a kontrakt nie daje mu żadnych uprawnień
+do cudzych kart. Nawet z kopią pliku portfela nie podpisze operacji bez hasła użytkownika.
+Do sieci trafia wyłącznie podpisana transakcja; sieć odzyskuje z podpisu nadawcę (`msg.sender`),
+a kontrakt sprawdza, czy to właściciel karty.
+
+Migracja starych, jawnych kluczy (te same adresy, więc testowe ETH zostaje):
+
+```bash
+npm run -s cli -- wallet import alice wallets/alice.key
+npm run -s cli -- wallet import bob wallets/bob.key
+npm run -s cli -- wallet import charlie wallets/charlie.key
+```
+
+Każde polecenie pyta o nowe hasło użytkownika i po zapisaniu portfela usuwa jawny plik `.key`.
 
 ## Aplikacja (CLI)
 
@@ -151,21 +181,30 @@ npm run -s cli                              # tryb interaktywny: wpisujesz kolej
 npm run -s cli -- show A1                   # albo pojedyncze polecenie
 ```
 
-W trybie interaktywnym można wkleić kilka poleceń naraz: wykonają się po kolei.
+W trybie interaktywnym można wkleić kilka poleceń naraz: wykonają się po kolei. Wyjątkiem są
+polecenia z podpisem użytkownika (`transfer`, `redeem`, `sign`), bo zatrzymują się na pytaniu o hasło.
 
 Operacje (`src/cards.ts`, `src/signed.ts`):
 
 | Polecenie | Co robi |
 |-----------|---------|
 | `issue <etykieta> <odbiorca> [--value <PLN>]` | deployer („sklep”) wydaje nową kartę; etykieta (np. `A1`) to skrót do jej uuid |
-| `transfer <karta> <od> <do>` | `<od>` podpisuje transfer swoim kluczem (`wallets/<od>.key`), operacja z podpisem trafia do `ops/*.json` i jest wysyłana do sieci |
+| `transfer <karta> <od> <do>` | pyta o hasło `<od>`, podpisuje transfer jego portfelem, zapisuje operację z podpisem do `ops/*.json` i wysyła ją do sieci |
 | `transfer <karta> <od> <do> --unsigned` | próba transferu bez podpisu `<od>` (`eth_sendTransaction`), RPC odrzuca |
-| `redeem <karta> <użytkownik>` | wykorzystanie karty |
+| `redeem <karta> <użytkownik>` | pyta o hasło użytkownika i wykorzystuje kartę |
+| `sign transfer <karta> <od> <do> [--nonce N]` | pyta o hasło `<od>` i tylko podpisuje transfer do `ops/*.json`, bez wysyłania |
+| `send <plik>` | wysyła podpisaną operację z pliku |
 | `replay [plik]` | wysyła ponownie dokładnie tę samą podpisaną operację (domyślnie ostatnią), bez nowego podpisu (T8) |
 | `inspect [plik]` | odzyskuje z podpisu adres podpisującego, tak jak sieć ustala `msg.sender` (domyślnie ostatnia operacja) |
 | `show <karta>` | aktualny stan karty odczytany z blockchaina |
 | `list` | wszystkie etykiety i stan ich kart |
+| `compare <karta>` | stan karty odczytany osobno przez RPC 1 i RPC 2 i porównany (T11) |
+| `rpc` | stan punktów dostępu RPC (OK / ODŁĄCZONE / NIEDOSTĘPNE) |
+| `rpc off <1\|2>` / `rpc on <1\|2>` | odłączenie / przywrócenie RPC w działającej aplikacji (T12) |
 | `history <karta>` | chronologiczna historia operacji karty odczytana ze zdarzeń kontraktu (R9) |
+| `wallet list` | portfele użytkowników: adres i plik |
+| `wallet create <użytkownik>` | nowy klucz zaszyfrowany hasłem użytkownika |
+| `wallet import <użytkownik> <plik.key>` | szyfruje istniejący klucz hasłem i usuwa jawny plik |
 | `help` / `exit` | pomoc / wyjście |
 
 Każdy `transfer` jest prawdziwą podpisaną transakcją, więc także odrzucone próby (T4, T6, T7)
@@ -193,9 +232,9 @@ Scenariusz T7–T8:
 
 ```
 issue A2 alice
-transfer A2 alice bob --unsigned    # REJECTED – brak podpisu Alice, A2 nadal u alice
-transfer A2 charlie bob             # REJECTED w bloku – podpis Charliego, NotCardOwner, A2 nadal u alice
-transfer A2 alice bob               # SUCCESS – podpis Alice, zapis ops/A2-alice-bob.json, A2 należy do bob
+transfer A2 alice bob --unsigned    # REJECTED – brak podpisu Alice (aplikacja nie ma jej klucza), A2 nadal u alice
+transfer A2 charlie bob             # hasło Charliego → REJECTED w bloku – NotCardOwner, A2 nadal u alice
+transfer A2 alice bob               # hasło Alice → SUCCESS, zapis ops/A2-alice-bob.json, A2 należy do bob
 inspect                             # podpisane przez: alice (adres odzyskany z podpisu)
 replay                              # T8: REJECTED – powtórka, ta transakcja jest już w bloku (nonce zużyty)
 ```
@@ -228,11 +267,11 @@ Scenariusz T10 (weryfikacja bez aplikacji):
 ```
 show A3                             # w CLI: charlie (0x…), REDEEMED – zapisz uuid i adres właściciela
 exit                                # zamknięcie głównego interfejsu
-npm run -s verify-card -- A3        # osobny skrypt: eth_call przez RPC 1 i RPC 2 → charlie, REDEEMED, ZGODNE
+npm run -s verify-card -- A3        # osobny skrypt: jedno zapytanie eth_call do RPC 2 → charlie, REDEEMED
 ```
 
 `scripts/verify-card.ts` nie korzysta z kodu aplikacji (`src/`). Wysyła surowe zapytanie JSON-RPC
-`eth_call` (`getCard`) osobno do każdego RPC z `.env`, sam dekoduje odpowiedź i porównuje wyniki.
+`eth_call` (`getCard`) do `RPC_URL_2` (Alchemy, inny dostawca niż główne RPC aplikacji) i sam dekoduje odpowiedź.
 Etykieta `A3` jest tylko skrótem do uuid z `labels.json`; zamiast niej można podać pełny uuid `0x…`.
 
 **Etherscan, zakładka *Events*** (działa bez weryfikacji kodu): otwórz
@@ -256,6 +295,36 @@ $body = '{"jsonrpc":"2.0","id":1,"method":"eth_call","params":[{"to":"<adres kon
 Adresy Alice, Boba i Charliego wypisuje `npm run check`. Oba sposoby spełniają R10: stan jest
 odczytywany bezpośrednio z blockchaina przez niezależnych dostawców, bez CLI i bez lokalnej bazy,
 której aplikacja nie ma. Po `npm run verify` dostępna jest też zakładka *Read Contract* → `getCard(uuid)`.
+
+Scenariusz T11 (replikacja stanu, co najmniej dwa niezależne źródła):
+
+```
+issue A4 alice
+transfer A4 alice bob                    # SUCCESS – A4 należy do bob
+compare A4                               # RPC 1 (PublicNode) i RPC 2 (Alchemy): bob, ACTIVE → ZGODNE
+```
+
+`compare` czyta stan osobno przez każde RPC z `.env` (bez automatycznego przełączania) i porównuje odpowiedzi. To dwóch różnych dostawców,
+każdy z własnymi węzłami i własną kopią blockchaina. Stan jest czytany z kontraktu, a aplikacja nie ma
+bazy, która mogłaby być źródłem prawdy (R11). Jeśli odpowie mniej niż dwa źródła, wynik to błąd, a nie
+„ZGODNE”. Jako trzecie źródło można pokazać Etherscan albo Remix z innym RPC.
+
+Scenariusz T12 (awaria RPC 1 i powrót):
+
+```
+rpc                                 # RPC 1 OK, RPC 2 OK
+rpc off 1                           # odłączenie RPC 1 – aplikacja nie wysyła do niego żadnych zapytań
+transfer A4 bob charlie             # hasło Boba → SUCCESS, „tx wysłana przez RPC 2 (eth-sepolia.g.alchemy.com)”
+rpc on 1                            # powrót RPC 1
+compare A4                          # RPC 1 (PublicNode) i RPC 2 (Alchemy): charlie, ACTIVE → ZGODNE
+```
+
+Aplikacja łączy się z siecią przez dwa punkty dostępu z automatycznym przełączaniem (`fallback`
+w `src/chain.ts`). Odłączone RPC nie dostaje żadnego żądania, więc odczyty i transakcje idą przez
+RPC 2, a CLI wypisuje, które RPC wysłało transakcję. Po `rpc on 1` RPC 1 (inny dostawca) od razu
+pokazuje aktualny stan – bez ręcznej synchronizacji, bo czyta ten sam blockchain. Dodatkowym
+niezależnym potwierdzeniem jest link do transakcji w Etherscan (status *Success*, zdarzenie
+`Transferred` bob → charlie). Gdy RPC 1 jest odłączone, `compare` pokazuje je jako `ODŁĄCZONE`.
 
 ## Zmienne w `.env`
 

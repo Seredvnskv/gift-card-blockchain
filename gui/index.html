@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Karty podarunkowe</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header><div><p class="eyebrow">PROJEKT BLOCKCHAIN</p><h1>Karty podarunkowe</h1></div><span id="network" class="badge">Łączenie…</span></header>
+    <section class="contract-bar" aria-label="Konfiguracja kontraktu">
+      <label>Adres kontraktu<input id="contract" placeholder="0x…" spellcheck="false" autocomplete="off"></label>
+      <button id="use-contract" class="secondary">Użyj adresu</button>
+      <button id="load-contract" class="secondary">Wczytaj ostatni z pliku</button>
+      <button id="deploy" class="secondary">Wdróż pusty kontrakt</button>
+    </section>
+    <div class="columns">
+      <div class="operation-stack">
+      <section class="panel">
+        <h2>Użytkownik i wybrana karta</h2>
+        <label>Użytkownik wykonujący operację<select id="actor"></select></label>
+        <p id="actor-address" class="address"></p>
+        <p id="wallet-status" class="hint"></p>
+        <label id="password-label">Hasło portfela (raz na sesję)<input id="password" type="password" autocomplete="off"></label>
+        <p class="hint">Portfele wczytują się z folderu wallets. Odblokowanie działa do odświeżenia lub zamknięcia strony. Hasło i odszyfrowany klucz pozostają w przeglądarce.</p>
+        <details class="key-details">
+          <summary>Gdzie jest klucz prywatny? · R7</summary>
+          <p id="key-storage" class="address"></p>
+          <p id="key-encryption" class="hint"></p>
+          <p class="hint">Plik zawiera zaszyfrowany klucz. Hasło i odszyfrowany klucz nie są przekazywane do serwera. Każdy użytkownik zachowuje własne hasło.</p>
+          <button id="lock-wallets" class="text-button">Zablokuj odblokowane portfele</button>
+        </details>
+        <label>Identyfikator karty<input id="card-id" value="A1" placeholder="np. A1 lub UUID" autocomplete="off"></label>
+        <p class="hint">Ten identyfikator dotyczy wszystkich operacji poniżej.</p>
+      </section>
+      <section class="panel operation-panel">
+        <h2>Wystaw kartę <span class="requirement">R1</span></h2>
+        <p class="hint">Tworzy nową kartę ACTIVE dla wybranego odbiorcy.</p>
+        <div class="fields">
+          <label>Właściciel nowej karty<select id="issue-recipient"></select></label>
+          <label>Wartość informacyjna (PLN)<input id="value" type="number" min="1" step="1" value="250"></label>
+        </div>
+        <button id="issue">Wystaw kartę</button>
+      </section>
+      <section class="panel operation-panel">
+        <h2>Odczytaj kartę <span class="requirement">R2</span></h2>
+        <p class="hint">Pokazuje właściciela, status i wartość. Bez podpisu i bez opłaty.</p>
+        <button id="read" class="secondary">Odczytaj kartę</button>
+      </section>
+      <section class="panel operation-panel">
+        <h2>Przekaż kartę <span class="requirement">R3 / R4</span></h2>
+        <p class="hint">Wybrany użytkownik przekazuje kartę. Kontrakt sprawdza jego uprawnienia.</p>
+        <label>Nowy właściciel<select id="transfer-recipient"></select></label>
+        <button id="transfer" class="secondary">Przekaż kartę</button>
+      </section>
+      <section class="panel operation-panel">
+        <h2>Wykorzystaj kartę <span class="requirement">R5 / R6</span></h2>
+        <p class="hint">Zmienia status na REDEEMED. Ponowne wykorzystanie i późniejszy transfer zostaną odrzucone.</p>
+        <button id="redeem" class="secondary">Wykorzystaj kartę</button>
+      </section>
+      <section class="panel operation-panel">
+        <h2>Transfer bez podpisu <span class="requirement">R7</span></h2>
+        <p class="hint">Wybierz aktualnego właściciela aktywnej karty. Ta próba nie odblokowuje portfela i nie korzysta z klucza prywatnego.</p>
+        <label>Odbiorca w próbie bez podpisu<select id="unsigned-recipient"></select></label>
+        <button id="unsigned" class="secondary">Wyślij bez podpisu</button>
+        <p class="hint">Oczekiwany wynik: REJECTED na lokalnej bramce RPC. Brak zapisu w blockchainie i brak opłaty.</p>
+      </section>
+      <section class="panel operation-panel">
+        <h2>Transfer cudzym podpisem <span class="requirement">R7</span></h2>
+        <p class="hint">Wybierz użytkownika, który nie jest właścicielem aktywnej karty, np. Charlie dla karty Alice. Podpis zostanie utworzony rzeczywistym kluczem wybranego użytkownika.</p>
+        <label>Odbiorca w próbie z cudzym podpisem<select id="wrong-recipient"></select></label>
+        <button id="wrong-signature" class="secondary">Wyślij cudzym podpisem</button>
+        <p class="hint">Prawdziwa transakcja: oczekiwane odrzucenie w bloku i opłata za gas po stronie podpisującego. Stan karty pozostanie bez zmian.</p>
+      </section>
+      <section class="panel operation-panel">
+        <h2>Ponowne użycie podpisu <span class="requirement">R8</span></h2>
+        <p class="hint">Zwykły transfer z sekcji „Przekaż kartę” zachowuje dokładną podpisaną transakcję do tej próby. Ponowienie nie pyta o hasło i nie tworzy nowego podpisu.</p>
+        <p id="replay-summary" class="address">Nie zachowano jeszcze transferu.</p>
+        <details><summary>Zachowane bajty transakcji</summary><textarea id="replay-raw" readonly rows="5" spellcheck="false" aria-label="Zachowana podpisana transakcja"></textarea></details>
+        <button id="replay" class="secondary" disabled>Wyślij ponownie tę samą transakcję</button>
+        <p class="hint">Najpierw poczekaj na SUCCESS zwykłego transferu. Oczekiwane ponowienie: REJECTED, ten sam hash i nonce, bez kolejnego transferu i opłaty. Zapis pozostaje w pamięci tej strony do jej odświeżenia.</p>
+      </section>
+      </div>
+      <div class="right-column">
+        <section class="panel wallets-panel">
+          <div class="section-heading"><h2>Stan portfeli</h2><button id="refresh-wallets" class="text-button">Odśwież salda</button></div>
+          <p class="hint">Salda Alice, Boba i Charliego w testowym ETH. Odczyt nie wymaga hasła.</p>
+          <div id="wallet-balances" aria-live="polite"></div>
+          <p id="balances-note" class="hint">Oczekiwanie na odczyt sald…</p>
+        </section>
+        <section class="panel costs-panel">
+          <div class="section-heading"><h2>Koszt ostatniej operacji</h2><span id="cost-status" class="badge">Brak operacji</span></div>
+          <dl><dt>Płatnik</dt><dd id="cost-payer" class="address">—</dd><dt>Zużyty gas</dt><dd id="cost-gas">—</dd><dt>Cena gas</dt><dd id="cost-price">—</dd><dt>Faktyczna opłata</dt><dd id="cost-fee">—</dd></dl>
+          <p id="cost-note" class="hint">Opłata pojawi się po potwierdzeniu transakcji. Każdy wynik poniżej zachowuje własny koszt.</p>
+        </section>
+        <section class="panel card-panel">
+          <div class="section-heading"><h2>Aktualny stan karty</h2><span id="card-status" class="badge">Brak odczytu</span></div>
+          <p id="state-note" class="hint">Wpisz identyfikator i odczytaj kartę. Odczyt nie wymaga hasła.</p>
+          <dl><dt>Identyfikator</dt><dd id="state-id">—</dd><dt>UUID w kontrakcie</dt><dd id="state-uuid" class="address">—</dd><dt>Właściciel</dt><dd id="state-owner">—</dd><dt>Adres właściciela</dt><dd id="state-address" class="address">—</dd><dt>Wartość informacyjna</dt><dd id="state-value">—</dd></dl>
+        </section>
+        <section class="panel signature-panel">
+          <div class="section-heading"><h2>Podpis ostatniej próby</h2><span id="signature-status" class="badge">Brak próby</span></div>
+          <p id="signature-note" class="hint">Po operacji zapisu zobaczysz podpis i adres odzyskany z podpisanej transakcji. Odczyt karty nie wymaga podpisu.</p>
+          <dl>
+            <dt>Oczekiwany nadawca</dt><dd id="signature-expected" class="address">—</dd>
+            <dt>Adres z podpisu</dt><dd id="signature-sender" class="address">—</dd>
+            <dt>Zgodność adresów</dt><dd id="signature-match">—</dd>
+            <dt>Sieć (chain ID)</dt><dd id="signature-chain">—</dd>
+            <dt>Nonce</dt><dd id="signature-nonce">—</dd>
+          </dl>
+          <details>
+            <summary>Szczegóły podpisu i transakcji</summary>
+            <dl><dt>r</dt><dd id="signature-r" class="address">—</dd><dt>s</dt><dd id="signature-s" class="address">—</dd><dt>v</dt><dd id="signature-v">—</dd></dl>
+            <label>Surowa transakcja<textarea id="signature-raw" readonly rows="5" spellcheck="false"></textarea></label>
+            <p class="hint">To dane publiczne transakcji. Klucz prywatny nie jest tu wyświetlany.</p>
+          </details>
+        </section>
+        <section class="panel comparison-panel">
+          <h2>Stan przed i po próbie R7 / R8</h2>
+          <p class="hint">Właściciel, status i wartość odczytane z blockchaina. Przy zwykłym transferze pokazujemy zmianę właściciela, przy odrzuconych próbach oczekujemy braku zmian.</p>
+          <dl><dt>Przed</dt><dd id="comparison-before">—</dd><dt>Po</dt><dd id="comparison-after">—</dd></dl>
+        </section>
+      </div>
+    </div>
+    <section class="panel results">
+      <div class="section-heading"><h2>Wyniki operacji</h2><button id="clear-log" class="text-button">Wyczyść widok</button></div>
+      <p class="hint">SUCCESS oznacza potwierdzoną transakcję lub udany odczyt. Wyczyszczenie widoku nie zmienia blockchaina.</p>
+      <ol id="results" aria-live="polite"><li class="empty">Brak operacji. Zacznij od wystawienia karty.</li></ol>
+    </section>
+  </main>
+</body>
+</html>

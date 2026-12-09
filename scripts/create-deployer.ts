@@ -1,7 +1,3 @@
-/**
- * Generuje klucz konta deployera i zapisuje go w .env jako DEPLOYER_PRIVATE_KEY.
- * Nie nadpisuje istniejącego klucza – żeby wygenerować nowy, usuń wartość z .env.
- */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";

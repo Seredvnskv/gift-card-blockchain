@@ -15,6 +15,9 @@ contract GiftCards {
 
     mapping(bytes32 => Card) private cards;
 
+    /// @notice Block in which the contract was deployed: history events are searched from here.
+    uint256 public immutable deploymentBlock = block.number;
+
     error InvalidUuid();
     error InvalidRecipient();
     error CardAlreadyExists(bytes32 uuid);

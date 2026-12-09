@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { type Hex } from "viem";
 import { type CardState, type OpResult, getCard, getCardAfter, issue, redeem, txUrl } from "./cards.ts";
 import { chain, giftCardsAddress, isUser, type UserName } from "./chain.ts";
+import { getHistory } from "./history.ts";
 import { allLabels, labelOf, newUuid, resolveCard, saveLabel } from "./labels.ts";
 import { inspectOp, lastOpFile, loadOp, saveLastOp, sendSigned, sendUnsigned, signTransfer } from "./signed.ts";
 
@@ -13,6 +14,7 @@ const USAGE = `Polecenia:
   redeem <karta> <użytkownik>                   wykorzystanie karty
   show <karta>                                  stan karty
   list                                          wszystkie etykiety i stan kart
+  history <karta>                               chronologiczna historia operacji karty (z blockchaina)
 
   replay [plik]                                 ponowne wysłanie tej samej podpisanej operacji (domyślnie ostatniej)
   inspect [plik]                                kto podpisał operację (domyślnie ostatnią) – adres z podpisu
@@ -109,6 +111,24 @@ async function runCommand(tokens: string[]) {
     case "show": {
       const [card] = args(command, rest, 1);
       printCard(await getCard(resolveCard(card)));
+      break;
+    }
+    case "history": {
+      const [card] = args(command, rest, 1);
+      const uuid = resolveCard(card);
+      const entries = await getHistory(uuid);
+      console.log(`Historia ${labelOf(uuid) ?? card} (${uuid}) – ${entries.length} operacji, odczyt ze zdarzeń kontraktu:\n`);
+      if (entries.length === 0) console.log("  brak operacji – karta nie istnieje");
+      for (const [i, e] of entries.entries()) {
+        const who = e.to ? `${e.from} -> ${e.to}` : e.from;
+        const value = e.value !== undefined ? `, ${e.value} PLN` : "";
+        console.log(`${i + 1}. ${e.type.padEnd(8)} ${who}${value}`);
+        console.log(`   blok ${e.blockNumber}, ${e.timestamp.toISOString()}`);
+        console.log(`   id operacji: ${e.opId}`);
+        console.log(`   ${txUrl(e.txHash)}`);
+      }
+      console.log("\nAktualny stan:");
+      printCard(await getCard(uuid));
       break;
     }
     case "list": {

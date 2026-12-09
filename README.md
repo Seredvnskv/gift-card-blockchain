@@ -25,18 +25,20 @@ można go też ustawić w `.env` (`GIFTCARDS_ADDRESS`). W explorerze:
 
 ```
 contracts/GiftCards.sol        kontrakt (issue / transfer / redeem / getCard + zdarzenia)
-test/GiftCards.ts              testy jednostkowe R1–R6 na lokalnym łańcuchu
+test/GiftCards.ts              testy jednostkowe R1–R6 i R9 na lokalnym łańcuchu
 ignition/modules/GiftCards.ts  moduł deployu
 
 src/cli.ts                     interfejs: polecenia, wypisywanie SUCCESS / REJECTED
 src/cards.ts                   operacje na kontrakcie: odczyt, issue, redeem
 src/signed.ts                  transfer z podpisem: podpis, zapis do ops/, wysłanie, replay, inspect (R7, R8)
+src/history.ts                 historia karty ze zdarzeń kontraktu (R9)
 src/chain.ts                   klienci viem: 2 RPC z fallbackiem, portfele użytkowników
 src/labels.ts                  etykiety A1… ↔ uuid kart (labels.json)
 
 scripts/create-accounts.ts     generuje klucze Alice/Bob/Charlie w wallets/*.key
 scripts/create-deployer.ts     generuje klucz deployera do .env
 scripts/check-env.ts           sprawdza oba RPC i saldo gas użytkowników
+scripts/verify-card.ts         niezależny odczyt stanu karty przez oba RPC, bez CLI (T10, T11)
 
 wallets/                       lokalne klucze prywatne użytkowników (gitignored)
 ops/                           zapisane podpisane operacje (gitignored)
@@ -163,6 +165,7 @@ Operacje (`src/cards.ts`, `src/signed.ts`):
 | `inspect [plik]` | odzyskuje z podpisu adres podpisującego, tak jak sieć ustala `msg.sender` (domyślnie ostatnia operacja) |
 | `show <karta>` | aktualny stan karty odczytany z blockchaina |
 | `list` | wszystkie etykiety i stan ich kart |
+| `history <karta>` | chronologiczna historia operacji karty odczytana ze zdarzeń kontraktu (R9) |
 | `help` / `exit` | pomoc / wyjście |
 
 Każdy `transfer` jest prawdziwą podpisaną transakcją, więc także odrzucone próby (T4, T6, T7)
@@ -201,6 +204,58 @@ Transakcja Charliego trafia do sieci: węzły weryfikują podpis (nadawca = Char
 odrzuca ją, bo `msg.sender` nie jest właścicielem (`GiftCards.sol`, `activeOwnedCard`).
 Plik `ops/A2-alice-bob.json` zawiera dokładną treść operacji i podpis Alice (bez klucza prywatnego);
 `replay` wysyła te same bajty jeszcze raz.
+
+Scenariusz T9:
+
+```
+issue A3 alice
+transfer A3 alice bob
+transfer A3 bob charlie
+redeem A3 charlie
+history A3                          # 4 wpisy: ISSUE, TRANSFER, TRANSFER, REDEEM; stan: charlie, REDEEMED
+```
+
+Historia jest odczytywana z blockchaina, ze zdarzeń `Issued`, `Transferred` i `Redeemed`, które
+kontrakt emituje przy każdej udanej operacji. Aplikacja niczego nie zapisuje lokalnie. Każdy wpis
+zawiera typ operacji, uuid karty, nadawcę lub poprzedniego właściciela, odbiorcę oraz identyfikator
+operacji `<hash transakcji>:<indeks zdarzenia>`, który jest unikalny w całym blockchainie.
+Odrzucone próby nie emitują zdarzeń, więc nie ma ich w historii. Wyszukiwanie zaczyna się od bloku
+wdrożenia zapisanego w kontrakcie (`deploymentBlock`). Te same zdarzenia widać w explorerze,
+w zakładce *Events* kontraktu.
+
+Scenariusz T10 (weryfikacja bez aplikacji):
+
+```
+show A3                             # w CLI: charlie (0x…), REDEEMED – zapisz uuid i adres właściciela
+exit                                # zamknięcie głównego interfejsu
+npm run -s verify-card -- A3        # osobny skrypt: eth_call przez RPC 1 i RPC 2 → charlie, REDEEMED, ZGODNE
+```
+
+`scripts/verify-card.ts` nie korzysta z kodu aplikacji (`src/`). Wysyła surowe zapytanie JSON-RPC
+`eth_call` (`getCard`) osobno do każdego RPC z `.env`, sam dekoduje odpowiedź i porównuje wyniki.
+Etykieta `A3` jest tylko skrótem do uuid z `labels.json`; zamiast niej można podać pełny uuid `0x…`.
+
+**Etherscan, zakładka *Events*** (działa bez weryfikacji kodu): otwórz
+`https://sepolia.etherscan.io/address/<adres kontraktu>#events` i znajdź zdarzenia
+z `Topic 1` = uuid A3. `Topic 0` mówi, jakie to zdarzenie: `0x9e75fb0f…` = Issued,
+`0x7b97c621…` = Transferred, `0xa3364817…` = Redeemed. Ostatnie zdarzenie A3 to `Redeemed` z adresem Charliego, więc karta należy do Charliego
+i ma status REDEEMED.
+
+**Bezpośredni odczyt stanu przez RPC** (wprost wymieniony w T10). Zapytanie JSON-RPC `eth_call`
+do publicznego węzła Sepolii, z PowerShella, bez kodu aplikacji:
+
+```powershell
+$uuid = "0x...uuid A3..."
+$body = '{"jsonrpc":"2.0","id":1,"method":"eth_call","params":[{"to":"<adres kontraktu>","data":"0x62bd42db' + $uuid.Substring(2) + '"},"latest"]}'
+(Invoke-RestMethod -Uri "https://ethereum-sepolia-rpc.publicnode.com" -Method Post -ContentType "application/json" -Body $body).result
+```
+
+`0x62bd42db` to selektor `getCard(bytes32)`. Wynik ma 4 pola po 64 znaki hex: uuid, właściciel
+(ostatnie 40 znaków to adres), status (`…01` = REDEEMED, `…00` = ACTIVE) i wartość.
+
+Adresy Alice, Boba i Charliego wypisuje `npm run check`. Oba sposoby spełniają R10: stan jest
+odczytywany bezpośrednio z blockchaina przez niezależnych dostawców, bez CLI i bez lokalnej bazy,
+której aplikacja nie ma. Po `npm run verify` dostępna jest też zakładka *Read Contract* → `getCard(uuid)`.
 
 ## Zmienne w `.env`
 

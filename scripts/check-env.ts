@@ -1,4 +1,3 @@
-/** Sprawdzenie przed prezentacją: oba RPC działają, wskazują tę samą sieć, użytkownicy mają gas. */
 import { type Hex, formatEther } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { USERS, chain, rpcClients, rpcUrls, walletFor } from "../src/chain.ts";

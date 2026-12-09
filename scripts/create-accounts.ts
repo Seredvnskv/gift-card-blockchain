@@ -1,4 +1,3 @@
-/** Generuje lokalne klucze Alice, Bob, Charlie w wallets/<name>.key (nie nadpisuje istniejących). */
 import { existsSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";

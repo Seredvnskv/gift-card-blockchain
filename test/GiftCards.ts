@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { network } from "hardhat";
-import { getAddress, keccak256, toHex } from "viem";
+import { formatLog, getAddress, keccak256, parseEventLogs, toHex } from "viem";
 
 const ACTIVE = 0;
 const REDEEMED = 1;
@@ -81,5 +81,44 @@ describe("GiftCards", async () => {
     card = await cards.read.getCard([id]);
     assert.equal(card.owner, getAddress(bob.account.address));
     assert.equal(card.status, REDEEMED);
+  });
+
+  it("R9: zdarzenia dają pełną chronologiczną historię karty", async () => {
+    const { cards, asAlice, asBob, asCharlie } = await deploy();
+    const publicClient = await viem.getPublicClient();
+    const id = uuid("A3");
+    const other = uuid("A4");
+    const deploymentBlock = await cards.read.deploymentBlock();
+    assert.ok(deploymentBlock > 0n);
+
+    await cards.write.issue([id, alice.account.address, 100n]);
+    await cards.write.issue([other, alice.account.address, 50n]); // inna karta – nie może trafić do historii A3
+    await asAlice.write.transfer([id, bob.account.address]);
+    await viem.assertions.revertWithCustomError(
+      asCharlie.write.transfer([id, charlie.account.address]), // odrzucona – bez zdarzenia
+      cards,
+      "NotCardOwner",
+    );
+    await asBob.write.transfer([id, charlie.account.address]);
+    await asCharlie.write.redeem([id]);
+
+    const logs = await publicClient.request({
+      method: "eth_getLogs",
+      params: [{ address: cards.address, topics: [null, id], fromBlock: toHex(deploymentBlock), toBlock: "latest" }],
+    });
+    const events = parseEventLogs({ abi: cards.abi, logs: logs.map((l) => formatLog(l)), strict: true });
+
+    const [a, b, c] = [alice, bob, charlie].map((w) => getAddress(w.account.address));
+    assert.deepEqual(
+      events.map((e) => [e.eventName, ...Object.values(e.args).slice(1)]),
+      [
+        ["Issued", a, a, 100n], // wydawca (deployer kontraktu w teście = alice) -> alice
+        ["Transferred", a, b],
+        ["Transferred", b, c],
+        ["Redeemed", c],
+      ],
+    );
+    const opIds = events.map((e) => `${e.transactionHash}:${e.logIndex}`);
+    assert.equal(new Set(opIds).size, 4);
   });
 });

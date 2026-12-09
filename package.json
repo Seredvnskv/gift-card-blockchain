@@ -11,6 +11,7 @@
     "typecheck": "tsc",
     "accounts:create": "node scripts/create-accounts.ts",
     "check": "node scripts/check-env.ts",
+    "verify-card": "node scripts/verify-card.ts",
     "node": "hardhat node",
     "deploy": "hardhat ignition deploy ignition/modules/GiftCards.ts --network sepolia",
     "deployer:create": "node scripts/create-deployer.ts",

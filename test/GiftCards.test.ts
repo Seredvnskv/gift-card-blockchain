@@ -1,216 +1,112 @@
 import assert from "node:assert/strict";
-import { expect } from "chai";
+import { randomUUID } from "node:crypto";
+import { before, describe, it } from "mocha";
 import { network } from "hardhat";
-import type { GiftCards } from "../types/ethers-contracts/GiftCards.js";
+import { ZeroAddress } from "ethers";
+import { parseAmount, uuidToBytes16 } from "../scripts/input.ts";
 
-const connection = await network.create("hardhatMainnet");
-const { ethers } = connection;
-const [issuer, alice, bob, charlie] = await ethers.getSigners();
-const uuid = ethers.id("A1");
-const ACTIVE = 0n;
-const REDEEMED = 1n;
-
-describe("GiftCards", function () {
-  let cards: GiftCards;
-
-  beforeEach(async function () {
-    cards = await ethers.deployContract("GiftCards", issuer);
-    await cards.waitForDeployment();
-  });
-
-  after(async function () {
-    await connection.close();
-  });
-
-  it("creates a unique ACTIVE card for the recipient (R1, R2)", async function () {
-    await expect(cards.issue(uuid, alice.address, 250n))
-      .to.emit(cards, "Issued")
-      .withArgs(uuid, issuer.address, alice.address, 250n);
-    expect(await cards.getCard(uuid)).to.deep.equal([uuid, alice.address, ACTIVE, 250n]);
-
-    await expect(cards.connect(charlie).issue(uuid, charlie.address, 999n))
-      .to.be.revertedWithCustomError(cards, "CardAlreadyExists").withArgs(uuid);
-    expect(await cards.getCard(uuid)).to.deep.equal([uuid, alice.address, ACTIVE, 250n]);
-  });
-
-  it("keeps cards with different identifiers independent", async function () {
-    const otherUuid = ethers.id("A2");
-    await cards.issue(uuid, alice.address, 100n);
-    await cards.issue(otherUuid, alice.address, 50n);
-    await cards.connect(alice).transfer(uuid, bob.address);
-    expect((await cards.getCard(otherUuid)).owner).to.equal(alice.address);
-    expect((await cards.getCard(otherUuid)).status).to.equal(ACTIVE);
-    expect((await cards.getCard(otherUuid)).value).to.equal(50n);
-    expect((await cards.getCard(uuid)).value).to.equal(100n);
-  });
-
-  it("transfers ownership and revokes the previous owner's authority (R3, R4)", async function () {
-    await cards.issue(uuid, alice.address, 100n);
-    await expect(cards.connect(alice).transfer(uuid, bob.address))
-      .to.emit(cards, "Transferred").withArgs(uuid, alice.address, bob.address);
-    expect(await cards.getCard(uuid)).to.deep.equal([uuid, bob.address, ACTIVE, 100n]);
-    await expect(cards.connect(alice).transfer(uuid, charlie.address))
-      .to.be.revertedWithCustomError(cards, "NotCardOwner").withArgs(alice.address, bob.address);
-    expect((await cards.getCard(uuid)).owner).to.equal(bob.address);
-  });
-
-  it("rejects transfer and redemption by a different user without changing state (R4, R7)", async function () {
-    await cards.issue(uuid, alice.address, 100n);
-    const before = await cards.getCard(uuid);
-    await expect(cards.connect(charlie).transfer(uuid, charlie.address))
-      .to.be.revertedWithCustomError(cards, "NotCardOwner").withArgs(charlie.address, alice.address);
-    await expect(cards.connect(charlie).redeem(uuid))
-      .to.be.revertedWithCustomError(cards, "NotCardOwner").withArgs(charlie.address, alice.address);
-    expect(await cards.getCard(uuid)).to.deep.equal(before);
-    expect(await cards.queryFilter(cards.filters.Transferred(uuid))).to.have.length(0);
-    expect(await cards.queryFilter(cards.filters.Redeemed(uuid))).to.have.length(0);
-  });
-
-  it("redeems once, preserves the owner and blocks subsequent transfer and redemption (R5, R6)", async function () {
-    await cards.issue(uuid, alice.address, 100n);
-    await cards.connect(alice).transfer(uuid, bob.address);
-    await expect(cards.connect(bob).redeem(uuid))
-      .to.emit(cards, "Redeemed").withArgs(uuid, bob.address);
-    const redeemed = [uuid, bob.address, REDEEMED, 100n];
-    expect(await cards.getCard(uuid)).to.deep.equal(redeemed);
-
-    await expect(cards.connect(bob).redeem(uuid))
-      .to.be.revertedWithCustomError(cards, "CardAlreadyRedeemed").withArgs(uuid);
-    expect(await cards.getCard(uuid)).to.deep.equal(redeemed);
-    await expect(cards.connect(bob).transfer(uuid, charlie.address))
-      .to.be.revertedWithCustomError(cards, "CardAlreadyRedeemed").withArgs(uuid);
-    expect(await cards.getCard(uuid)).to.deep.equal(redeemed);
-    await expect(cards.issue(uuid, alice.address, 100n))
-      .to.be.revertedWithCustomError(cards, "CardAlreadyExists").withArgs(uuid);
-    expect(await cards.getCard(uuid)).to.deep.equal(redeemed);
-    expect(await cards.queryFilter(cards.filters.Redeemed(uuid))).to.have.length(1);
-  });
-
-  it("rejects nonexistent cards on read, transfer and redemption", async function () {
-    await expect(cards.getCard(uuid))
-      .to.be.revertedWithCustomError(cards, "CardNotFound").withArgs(uuid);
-    await expect(cards.connect(alice).transfer(uuid, bob.address))
-      .to.be.revertedWithCustomError(cards, "CardNotFound").withArgs(uuid);
-    await expect(cards.connect(alice).redeem(uuid))
-      .to.be.revertedWithCustomError(cards, "CardNotFound").withArgs(uuid);
-  });
-
-  it("rejects an empty identifier and zero recipients without changing state", async function () {
-    await expect(cards.issue(uuid, alice.address, 0n))
-      .to.be.revertedWithCustomError(cards, "InvalidValue");
-    await expect(cards.issue(ethers.ZeroHash, alice.address, 100n))
-      .to.be.revertedWithCustomError(cards, "InvalidUuid");
-    await expect(cards.issue(uuid, ethers.ZeroAddress, 100n))
-      .to.be.revertedWithCustomError(cards, "InvalidRecipient");
-    await expect(cards.getCard(uuid))
-      .to.be.revertedWithCustomError(cards, "CardNotFound");
-    await cards.issue(uuid, alice.address, 100n);
-    await expect(cards.connect(alice).transfer(uuid, ethers.ZeroAddress))
-      .to.be.revertedWithCustomError(cards, "InvalidRecipient");
-    expect(await cards.getCard(uuid)).to.deep.equal([uuid, alice.address, ACTIVE, 100n]);
-  });
-
-  it("provides a complete chronological history with unique operation identifiers (R9)", async function () {
-    await cards.issue(uuid, alice.address, 100n);
-    await cards.connect(alice).transfer(uuid, bob.address);
-    await cards.connect(bob).transfer(uuid, charlie.address);
-    await cards.connect(charlie).redeem(uuid);
-
-    const logs = await ethers.provider.getLogs({
-      address: await cards.getAddress(),
-      topics: [null, uuid],
-      fromBlock: (await cards.deploymentTransaction()!.wait())!.blockNumber,
-      toBlock: "latest",
-    });
-    const history = logs.map((log) => cards.interface.parseLog(log)!);
-    expect(history.map((event) => event.name))
-      .to.deep.equal(["Issued", "Transferred", "Transferred", "Redeemed"]);
-    expect(history.map((event) => [...event.args])).to.deep.equal([
-      [uuid, issuer.address, alice.address, 100n],
-      [uuid, alice.address, bob.address],
-      [uuid, bob.address, charlie.address],
-      [uuid, charlie.address],
-    ]);
-    expect(new Set(logs.map((log) => `${log.transactionHash}:${log.index}`)).size).to.equal(4);
-    expect(await cards.getCard(uuid)).to.deep.equal([uuid, charlie.address, REDEEMED, 100n]);
-  });
-
-  async function prepareSignedTransfers() {
-    // A real local key allows retaining the exact signed bytes for replay tests.
-    const wallet = ethers.Wallet.createRandom().connect(ethers.provider);
-    await (await issuer.sendTransaction({ to: wallet.address, value: ethers.parseEther("1") })).wait();
-    await cards.issue(uuid, wallet.address, 100n);
-    const transaction = {
-      to: await cards.getAddress(),
-      nonce: 0,
-      chainId: (await ethers.provider.getNetwork()).chainId,
-      gasLimit: 150_000n,
-      gasPrice: ethers.parseUnits("10", "gwei"),
-      type: 0,
-    };
-    const rawBob = await wallet.signTransaction({
-      ...transaction, data: cards.interface.encodeFunctionData("transfer", [uuid, bob.address]),
-    });
-    const rawCharlie = await wallet.signTransaction({
-      ...transaction, data: cards.interface.encodeFunctionData("transfer", [uuid, charlie.address]),
-    });
-    return { wallet, rawBob, rawCharlie };
+describe("GiftCards - local R1-R6", function () {
+  async function setup() {
+    const connection = await network.connect();
+    const [alice, bob, charlie] = await connection.ethers.getSigners();
+    const card = await connection.ethers.deployContract("GiftCards");
+    await card.waitForDeployment();
+    const id = uuidToBytes16(randomUUID());
+    return { card, alice, bob, charlie, id };
   }
-
-  it("verifies a real owner's signature and rejects replay of the exact signed bytes (R7, R8)", async function () {
-    const { wallet, rawBob } = await prepareSignedTransfers();
-    expect(ethers.Transaction.from(rawBob).from).to.equal(wallet.address);
-    const transaction = await ethers.provider.broadcastTransaction(rawBob);
-    expect((await transaction.wait())!.status).to.equal(1);
-
-    await assert.rejects(
-      ethers.provider.send("eth_sendRawTransaction", [rawBob]),
-      /nonce|known|already|imported/i,
-    );
-    expect(await cards.getCard(uuid)).to.deep.equal([uuid, bob.address, ACTIVE, 100n]);
-    expect(await cards.queryFilter(cards.filters.Transferred(uuid))).to.have.length(1);
-
-    // Returning ownership does not make the old authorization reusable.
-    await cards.connect(bob).transfer(uuid, wallet.address);
-    await assert.rejects(
-      ethers.provider.send("eth_sendRawTransaction", [rawBob]),
-      /nonce|known|already|imported/i,
-    );
-    expect((await cards.getCard(uuid)).owner).to.equal(wallet.address);
-    expect(await cards.queryFilter(cards.filters.Transferred(uuid))).to.have.length(2);
+  type Setup = Awaited<ReturnType<typeof setup>>;
+  async function state(s: Setup, owner: string, status = 0n) {
+    const value = await s.card.getGiftCard(s.id);
+    assert.equal(value.owner, owner);
+    assert.equal(value.amountPln, 100n);
+    assert.equal(value.status, status);
+  }
+  async function mined(tx: Promise<{ wait(): Promise<unknown> }>) {
+    await (await tx).wait();
+  }
+  describe("Acceptance T1-T6: one UUID, sequential state", function () {
+    let s: Setup;
+    before(async () => { s = await setup(); });
+    it("T1 issues 100 PLN to Alice", async () => {
+      await mined(s.card.issue(s.id, s.alice.address, 100n));
+      await state(s, s.alice.address);
+    });
+    it("T2 reads Alice by the same UUID", async () => { await state(s, s.alice.address); });
+    it("T3 Alice transfers to Bob", async () => {
+      await mined(s.card.connect(s.alice).getFunction("transfer")(s.id, s.bob.address));
+      await state(s, s.bob.address);
+    });
+    it("T4 rejects Charlie, preserving Bob and 100 PLN", async () => {
+      await assert.rejects(s.card.connect(s.charlie).getFunction("transfer")(s.id, s.charlie.address), /Not owner/);
+      await state(s, s.bob.address);
+    });
+    it("T5 Bob redeems, preserving owner and amount", async () => {
+      await mined(s.card.connect(s.bob).getFunction("redeem")(s.id));
+      await state(s, s.bob.address, 1n);
+    });
+    it("T6 rejects second redeem", async () => {
+      await assert.rejects(s.card.connect(s.bob).getFunction("redeem")(s.id), /Card already redeemed/);
+      await state(s, s.bob.address, 1n);
+    });
+    it("T6 rejects transfer after redeem", async () => {
+      await assert.rejects(s.card.connect(s.bob).getFunction("transfer")(s.id, s.charlie.address), /Card already redeemed/);
+      await state(s, s.bob.address, 1n);
+    });
   });
-
-  it("commits exactly one of two signed transfers from the same initial state (R13, local)", async function () {
-    const { wallet, rawBob, rawCharlie } = await prepareSignedTransfers();
-    // Both operations are valid before either is submitted.
-    await cards.connect(wallet).transfer.staticCall(uuid, bob.address);
-    await cards.connect(wallet).transfer.staticCall(uuid, charlie.address);
-    for (const raw of [rawBob, rawCharlie]) {
-      const signed = ethers.Transaction.from(raw);
-      expect(signed.from).to.equal(wallet.address);
-      expect(signed.nonce).to.equal(0);
+  it("rejects duplicate UUID, zero recipient and unauthorized redeem without mutation", async () => {
+    const s = await setup();
+    await mined(s.card.issue(s.id, s.alice.address, 100n));
+    for (const [operation, reason] of [
+      [() => s.card.issue(s.id, s.bob.address, 250n), /UUID already exists/],
+      [() => s.card.transfer(s.id, ZeroAddress), /Zero recipient/],
+      [() => s.card.connect(s.charlie).getFunction("redeem")(s.id), /Not owner/],
+    ] as const) {
+      await assert.rejects(operation(), reason);
+      await state(s, s.alice.address);
     }
-
-    await ethers.provider.send("evm_setAutomine", [false]);
-    try {
-      const results = await Promise.allSettled([rawBob, rawCharlie].map(
-        (raw) => ethers.provider.send("eth_sendRawTransaction", [raw]),
-      ));
-      expect(results.some((result) => result.status === "fulfilled")).to.equal(true);
-      await ethers.provider.send("evm_mine", []);
-    } finally {
-      await ethers.provider.send("evm_setAutomine", [true]);
+  });
+  it("rejects missing cards for every operation", async () => {
+    const s = await setup();
+    for (const operation of [
+      () => s.card.getGiftCard(s.id),
+      () => s.card.transfer(s.id, s.bob.address),
+      () => s.card.redeem(s.id),
+    ]) {
+      await assert.rejects(operation(), /Card not found/);
+      await assert.rejects(s.card.getGiftCard(s.id), /Card not found/);
     }
+  });
+  it("rejects zero UUID, zero owner and zero amount; failed issues create no card", async () => {
+    const s = await setup();
+    const zero = `0x${"0".repeat(32)}`;
+    for (const [id, owner, amount, reason] of [
+      [zero, s.alice.address, 100n, /Zero UUID/],
+      [s.id, ZeroAddress, 100n, /Zero owner/],
+      [s.id, s.alice.address, 0n, /Zero amount/],
+    ] as const) {
+      await assert.rejects(s.card.issue(id, owner, amount), reason);
+      await assert.rejects(s.card.getGiftCard(id), /Card not found/);
+    }
+  });
+  it("allows Charlie to issue to Alice without an issuer role", async () => {
+    const s = await setup();
+    await mined(s.card.connect(s.charlie).getFunction("issue")(s.id, s.alice.address, 100n));
+    await state(s, s.alice.address);
+  });
+});
 
-    const receipts = await Promise.all([rawBob, rawCharlie].map(
-      (raw) => ethers.provider.getTransactionReceipt(ethers.keccak256(raw)),
-    ));
-    expect(receipts.filter((receipt) => receipt?.status === 1)).to.have.length(1);
-    const card = await cards.getCard(uuid);
-    expect([bob.address, charlie.address]).to.include(card.owner);
-    expect(card.status).to.equal(ACTIVE);
-    const transfers = await cards.queryFilter(cards.filters.Transferred(uuid));
-    expect(transfers).to.have.length(1);
-    expect(transfers[0].args.to).to.equal(card.owner);
+describe("CLI input", function () {
+  for (const value of ["1", "50", "100", "250", ((1n << 256n) - 1n).toString()]) {
+    it(`accepts ${value} PLN exactly`, () => assert.equal(parseAmount(value), BigInt(value)));
+  }
+  for (const value of ["0", "-1", "100.50", "100,50", "100.00", "100,00", "0.01", "1e2", (1n << 256n).toString(), "abc", "", " 100", "+1", "１２", "1 00", "100\n"]) {
+    it(`rejects amount ${JSON.stringify(value)}`, () => assert.throws(() => parseAmount(value)));
+  }
+  it("requires a complete nonzero UUID", () => {
+    const uuid = randomUUID();
+    assert.equal(uuidToBytes16(uuid), `0x${uuid.replaceAll("-", "")}`);
+    for (const invalid of ["A1", uuid.slice(0, 8), "00000000-0000-0000-0000-000000000000", "bad", `${uuid}\n`]) {
+      assert.throws(() => uuidToBytes16(invalid));
+    }
   });
 });

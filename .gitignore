@@ -2,10 +2,8 @@ node_modules/
 artifacts/
 cache/
 coverage/
-types/
+deployment.local.json
 .env
 .env.*
-!.env.example
-wallets/
-*-wallet.json
-state/
+.npm-cache/
+tmp/

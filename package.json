@@ -1,35 +1,25 @@
 {
-  "name": "gift-card-blockchain",
-  "version": "0.1.0",
+  "name": "giftchain",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Projekt zaliczeniowy: karty podarunkowe na Ethereum Sepolia",
-  "engines": {
-    "node": ">=22.13.0"
-  },
+  "engines": { "node": ">=26.14.0 <27" },
   "scripts": {
     "compile": "hardhat compile",
     "test": "hardhat test",
     "typecheck": "tsc --noEmit",
-    "check": "npm run compile && npm run typecheck",
-    "node": "hardhat node",
-    "check:rpc": "node --env-file=.env scripts/check-rpc.ts",
-    "wallet": "tsx scripts/wallet.ts",
-    "setup:wallets": "tsx scripts/setup-wallets.ts",
-    "pregui": "npm run compile",
-    "gui": "tsx scripts/gui.ts",
-    "gui:demo": "npm run compile && tsx scripts/gui.ts --demo"
+    "node": "hardhat node --hostname 127.0.0.1",
+    "deploy": "hardhat run scripts/deploy.ts --network localhost",
+    "cards": "node scripts/cards.ts"
   },
   "devDependencies": {
-    "@nomicfoundation/hardhat-toolbox-mocha-ethers": "4.0.0",
-    "@types/chai": "5.2.3",
+    "@nomicfoundation/hardhat-ethers": "4.0.3",
+    "@nomicfoundation/hardhat-mocha": "3.0.7",
     "@types/mocha": "10.0.10",
-    "@types/node": "26.6.11",
-    "chai": "6.3.0",
-    "ethers": "6.17.0",
-    "hardhat": "3.24.0",
-    "mocha": "12.0.3",
-    "tsx": "4.23.15",
-    "typescript": "7.0.2"
+    "@types/node": "24.10.1",
+    "ethers": "6.16.0",
+    "hardhat": "3.0.15",
+    "mocha": "11.7.5",
+    "typescript": "5.9.3"
   }
 }

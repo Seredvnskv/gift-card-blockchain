@@ -88,7 +88,7 @@ export async function freshBlockNumber(): Promise<bigint> {
   return numbers.reduce((a, b) => (a > b ? a : b));
 }
 
-export async function readFresh<T>(read: (blockNumber: bigint) => Promise<T>, minBlock = 0n): Promise<T> {
+export async function readFresh<T>(read: (blockNumber: bigint) => Promise<T>, minBlock = 0n): Promise<T> { 
   for (let attempt = 1; ; attempt++) {
     try {
       const latest = await freshBlockNumber();
@@ -115,7 +115,7 @@ async function fulfilled<T>(promises: Promise<T>[]): Promise<T[]> {
   return values;
 }
 
-export function deployerWallet() {
+export function deployerWallet() { 
   return walletFromKey(requireEnv("DEPLOYER_PRIVATE_KEY") as Hex);
 }
 

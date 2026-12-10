@@ -27,7 +27,7 @@ export async function getHistory(uuid: Hex): Promise<HistoryEntry[]> {
   const toBlock = await freshBlockNumber();
 
   const logs = [];
-  for (let start = fromBlock; start <= toBlock; start += CHUNK) {
+  for (let start = fromBlock; start <= toBlock; start += CHUNK) { 
     const end = start + CHUNK - 1n < toBlock ? start + CHUNK - 1n : toBlock;
     logs.push(...(await eventsIn(uuid, start, end)));
   }

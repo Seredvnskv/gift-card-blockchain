@@ -13,7 +13,7 @@ export function saveUserAddress(user: UserName, address: Address) {
   writeFileSync(FILE, JSON.stringify({ ...load(), [user]: getAddress(address) }, null, 2) + "\n");
 }
 
-export function addressOf(user: UserName): Address {
+export function addressOf(user: UserName): Address { // pobierz publiczny adres użytkownika z users.json, Aplikacja zna tylko publiczne adresy użytkowników, prywatne klucze są poza projektem
   const address = load()[user];
   if (!address) throw new Error(`Nieznany adres użytkownika ${user} – utwórz portfel: wallet create ${user}`);
   return address;

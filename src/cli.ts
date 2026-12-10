@@ -44,7 +44,7 @@ const USAGE = `Polecenia:
   list                                          wszystkie etykiety i stan kart
   history <karta>                               chronologiczna historia operacji karty (z blockchaina)
   compare <karta>                               stan karty osobno z RPC 1 i RPC 2 + porównanie (T11)
-  compare <karta> --finalized                   to samo w bloku finalnym + hash bloku (T14)
+  compare <karta> --finalized [--wait]          stan w bloku finalnym + hash bloku; --wait czeka na finalizację (T14)
   rpc                                           stan punktów dostępu RPC
   rpc off <1|2> / rpc on <1|2>                  odłączenie / przywrócenie RPC (T12)
 
@@ -65,6 +65,9 @@ let rl: Interface | undefined;
 let lines: AsyncIterator<string>;
 let muted = false;
 let closed = false;
+
+const WAIT_LIMIT_MS = 30 * 60_000;
+const CHECK_EVERY_S = 15;
 
 function input(): Interface {
   if (!rl) {
@@ -150,53 +153,184 @@ async function runSafely(tokens: string[]): Promise<boolean> {
   }
 }
 
-async function compareFinalized(card: string, uuid: Hex) {
-  console.log(`COMPARE ${card} (finalized): stan w bloku finalnym, osobno z każdego RPC (T14)\n`);
+async function finalizedPerSource(sources: { client: (typeof rpcClients)[number] }[]): Promise<(bigint | null)[]> {
+  return Promise.all(
+    sources.map(({ client }) =>
+      client.getBlock({ blockTag: "finalized" }).then(
+        (b) => b.number,
+        () => null,
+      ),
+    ),
+  );
+}
+
+function providerName(index: number): string {
+  const host = new URL(rpcUrls[index]).host;
+  const known: [string, string][] = [["publicnode", "PublicNode"], ["alchemy", "Alchemy"], ["infura", "Infura"], ["quiknode", "QuickNode"]];
+  return known.find(([key]) => host.includes(key))?.[1] ?? host;
+}
+
+function shortHash(hash: string): string {
+  return `${hash.slice(0, 6)}…${hash.slice(-4)}`;
+}
+
+function capitalize(name: string): string {
+  return name.startsWith("0x") ? name : name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+function mmss(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function table(rows: string[][]): string[] {
+  const widths = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));
+  return rows.map((r) => r.map((cell, c) => (c === r.length - 1 ? cell : cell.padEnd(widths[c]))).join("   "));
+}
+
+function onInterrupt(handler: () => void): () => void {
+  const saved = rl?.listeners("SIGINT") ?? [];
+  rl?.removeAllListeners("SIGINT");
+  rl?.on("SIGINT", handler);
+  process.on("SIGINT", handler);
+  return () => {
+    process.off("SIGINT", handler);
+    rl?.removeAllListeners("SIGINT");
+    for (const listener of saved) rl?.on("SIGINT", listener as () => void);
+  };
+}
+
+async function compareFinalized(card: string, uuid: Hex, wait: boolean) {
   const sources = rpcClients.flatMap((client, i) => (isRpcEnabled(i) ? [{ client, i }] : []));
   if (sources.length < 2) throw new Error("Potrzebne oba RPC (rpc on 1, rpc on 2)");
 
-  const finals = await Promise.all(sources.map(({ client }) => client.getBlock({ blockTag: "finalized" })));
-  const heads = await Promise.all(sources.map(({ client }) => client.getBlockNumber({ cacheTime: 0 })));
-  const common = finals.reduce((min, b) => (b.number < min ? b.number : min), finals[0].number);
-
-  const answers: string[] = [];
-  for (const [k, { client, i }] of sources.entries()) {
-    const block = await client.getBlock({ blockNumber: common });
-    const { card: state } = await getCardVia(client, uuid, common);
-    console.log(rpcLabel(i));
-    console.log(`  najnowszy blok:  ${heads[k]}  (finalized: ${finals[k].number})`);
-    console.log(`  blok finalny:    ${common}`);
-    console.log(`  hash bloku:      ${block.hash}`);
-    console.log(`  właściciel:      ${state ? state.ownerName : "karta jeszcze nie istnieje w bloku finalnym"}`);
-    if (state) console.log(`  status:          ${state.status}`);
-    console.log();
-    answers.push(`${block.hash} ${state ? `${state.owner} ${state.status}` : "brak"}`);
-  }
-
   const history = await getHistory(uuid);
   const last = history.at(-1);
-  if (last && last.blockNumber > common) {
-    // Blok finalny rośnie skokami o 32 bloki (1 epoka ≈ 6,4 min), więc podajemy przedział czasu.
-    const jumps = Math.ceil(Number(last.blockNumber - common) / 32);
-    const ago = Math.floor((Date.now() - last.timestamp.getTime()) / 60_000);
-    const from = Math.max(1, Math.floor((jumps - 1) * 6.4));
-    const to = Math.ceil(jumps * 6.4);
-    console.log(
-      `NIESFINALIZOWANE  ostatnia operacja ${card} (${last.type}) w bloku ${last.blockNumber} (${ago} min temu), blok finalny: ${common}.\n` +
-        `                  Do finalizacji zostało ok. ${from}–${to} min – uruchom ponownie później.`,
-    );
-    return;
+  if (!last) throw new Error(`${card} nie ma żadnych operacji`);
+  const tx = await sources[0].client.getTransaction({ hash: last.txHash });
+  const operation =
+    last.type === "TRANSFER" ? `${capitalize(last.from)} → ${capitalize(last.to ?? "")}` : `${last.type} (${capitalize(last.from)})`;
+  const operationInfo = (label: string) => [
+    `${label}: ${operation}`,
+    `Transakcja: ${shortHash(last.txHash)}`,
+    `Blok transakcji: ${last.blockNumber}`,
+  ];
+
+  const start = Date.now();
+  let finals = await finalizedPerSource(sources);
+  const isFinal = (f: bigint | null) => f !== null && f >= last.blockNumber;
+
+  const waitingView = (nextIn: number | null): string[] => [
+    ...table([
+      ["Źródło", "Ostatni blok finalny", "Finalizacja transakcji"],
+      ...sources.map(({ i }, k) => [
+        providerName(i),
+        finals[k] === null ? "—" : String(finals[k]),
+        finals[k] === null ? "BRAK ODPOWIEDZI" : isFinal(finals[k]) ? "SFINALIZOWANA" : "OCZEKIWANIE",
+      ]),
+    ]),
+    "",
+    "OCZEKIWANIE — transakcja jest w bloku, ale nie jest jeszcze",
+    "sfinalizowana przez oba źródła.",
+    "",
+    ...(nextIn === null
+      ? [`Uruchom ponownie za kilka minut albo poczekaj: compare ${card} --finalized --wait`]
+      : [
+          `Czas oczekiwania: ${mmss(Date.now() - start)} / ${mmss(WAIT_LIMIT_MS)}`,
+          `Kolejne sprawdzenie za ${nextIn} s. Ctrl+C przerywa oczekiwanie.`,
+        ]),
+  ];
+
+  if (!finals.every(isFinal)) {
+    console.log(`T14 — Finalizacja ${card}\n`);
+    for (const line of operationInfo("Zatwierdzona operacja")) console.log(line);
+    console.log();
+    if (!wait) {
+      for (const line of waitingView(null)) console.log(line);
+      return;
+    }
+    // W terminalu widok jest odświeżany w miejscu; bez terminala (np. przekierowanie) – dopisywany co sprawdzenie.
+    const tty = process.stdout.isTTY === true;
+    let drawn = 0;
+    const draw = (nextIn: number) => {
+      if (!tty && nextIn !== CHECK_EVERY_S) return;
+      if (tty && drawn > 0) process.stdout.write(`\x1b[${drawn}A\x1b[0J`);
+      const lines = waitingView(nextIn);
+      process.stdout.write(lines.join("\n") + "\n" + (tty ? "" : "\n"));
+      drawn = lines.length;
+    };
+    let interrupted = false;
+    const restore = onInterrupt(() => (interrupted = true));
+    try {
+      while (!finals.every(isFinal)) {
+        if (Date.now() - start > WAIT_LIMIT_MS) {
+          console.log(`\nBrak finalizacji w ciągu ${mmss(WAIT_LIMIT_MS)} – sprawdź później: compare ${card} --finalized`);
+          return;
+        }
+        for (let s = CHECK_EVERY_S; s > 0 && !interrupted; s--) {
+          draw(s);
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        if (interrupted) {
+          console.log(`\nPrzerwano oczekiwanie po ${mmss(Date.now() - start)} – sprawdź później: compare ${card} --finalized`);
+          return;
+        }
+        finals = await finalizedPerSource(sources);
+      }
+    } finally {
+      restore();
+    }
+    if (tty && drawn > 0) process.stdout.write(`\x1b[${drawn}A\x1b[0J`);
   }
-  if (new Set(answers).size !== 1) {
-    console.log("REJECTED  NIEZGODNE – źródła wskazują różny blok finalny lub różny stan");
-    return;
-  }
-  const state = await getCardVia(sources[0].client, uuid, common);
-  console.log(
-    `SUCCESS  ZGODNE (finalized) – oba RPC: blok finalny ${common}, ten sam hash, ` +
-      `właściciel ${state.card?.ownerName ?? "?"}, ${state.card?.status ?? "?"}`,
+
+  // Wspólny blok finalny (niższy z dwóch) – oba RPC na pewno go mają i obejmuje już operację.
+  const common = (finals as bigint[]).reduce((a, b) => (b < a ? b : a));
+  const readings = await Promise.all(
+    sources.map(async ({ client, i }) => {
+      const [block, { card: state }] = await Promise.all([client.getBlock({ blockNumber: common }), getCardVia(client, uuid, common)]);
+      return { i, hash: block.hash, state };
+    }),
   );
-  if (last) console.log(`          ostatnia operacja (${last.type}) w bloku ${last.blockNumber} jest sfinalizowana: ${txUrl(last.txHash)}`);
+  const agree = new Set(readings.map((r) => `${r.hash} ${r.state?.owner} ${r.state?.status}`)).size === 1;
+  const sameSender = history.filter((e) => e.type === "TRANSFER" && e.from === last.from).length;
+  const nonceUsed = (await sources[0].client.getTransactionCount({ address: tx.from, blockNumber: common })) > tx.nonce;
+  const conflict = last.type === "TRANSFER" && sameSender === 1;
+
+  const rows = table([
+    ["Źródło", "Finalizacja", "Właściciel", "Status", ...(agree ? [] : ["Hash bloku"])],
+    ...readings.map((r) => [
+      providerName(r.i),
+      "SFINALIZOWANA",
+      r.state ? capitalize(r.state.ownerName) : "brak karty",
+      r.state?.status ?? "—",
+      ...(agree ? [] : [shortHash(r.hash)]),
+    ]),
+  ]);
+
+  if (!agree) {
+    console.log("REJECTED — T14 FAIL");
+    console.log("Źródła podają różny hash bloku finalnego albo różny stan karty.\n");
+    for (const line of rows) console.log(line);
+    return;
+  }
+
+  const owner = readings[0].state;
+  console.log("SUCCESS — T14 PASS");
+  console.log(conflict ? `Konflikt ${card} ma jeden sfinalizowany wynik.\n` : `Stan ${card} jest sfinalizowany i zgodny w obu źródłach.\n`);
+  for (const line of operationInfo(conflict ? "Zwycięska operacja" : "Ostatnia operacja")) console.log(line);
+  console.log();
+  for (const line of rows) console.log(line);
+  console.log();
+  console.log(`Wspólny blok finalny: ${common}`);
+  console.log(`Hash bloku: ${shortHash(readings[0].hash)} — zgodny w obu źródłach\n`);
+  console.log(`✓ ${conflict ? "Zwycięska transakcja" : "Transakcja"} wykonana poprawnie i sfinalizowana.`);
+  console.log(`✓ Oba źródła potwierdzają tego samego właściciela (${capitalize(owner?.ownerName ?? "?")}) i status (${owner?.status ?? "?"}).`);
+  if (conflict && nonceUsed)
+    console.log(`✓ Druga transakcja nie została zatwierdzona; nonce ${tx.nonce} ${capitalize(last.from)} jest zużyty.`);
+  console.log();
+  if (wait) console.log(`Czas oczekiwania: ${mmss(Date.now() - start)}`);
+  console.log(`Transakcja: ${txUrl(last.txHash)}`);
+  console.log(`Blok finalny: https://sepolia.etherscan.io/block/${common}`);
 }
 
 async function runCommand(tokens: string[]) {
@@ -208,6 +342,7 @@ async function runCommand(tokens: string[]) {
       unsigned: { type: "boolean", default: false },
       nonce: { type: "string" },
       finalized: { type: "boolean", default: false },
+      wait: { type: "boolean", default: false },
     },
   });
   const [command, ...rest] = positionals;
@@ -289,7 +424,7 @@ async function runCommand(tokens: string[]) {
       const [card] = args(command, rest, 1);
       const uuid = resolveCard(card);
       if (values.finalized) {
-        await compareFinalized(card, uuid);
+        await compareFinalized(card, uuid, values.wait);
         break;
       }
       console.log(`COMPARE ${card}: stan odczytany osobno przez każde RPC (niezależne źródła, R11)\n`);

@@ -75,7 +75,7 @@ właściciel karty. Stary jawny klucz można zaszyfrować: `wallet import <użyt
 | `conflict <plik-T1> <plik-T2>` | T1 przez RPC 1 i T2 przez RPC 2 równocześnie; wygrywa jedna (T13) |
 | `show <karta>` / `list` | stan karty / wszystkie karty |
 | `history <karta>` | historia operacji ze zdarzeń kontraktu (R9) |
-| `compare <karta> [--finalized]` | stan osobno z RPC 1 i RPC 2 i porównanie (T11); w bloku finalnym (T14) |
+| `compare <karta> [--finalized] [--wait]` | stan osobno z RPC 1 i RPC 2 i porównanie (T11); w bloku finalnym, `--wait` czeka na finalizację (T14) |
 | `rpc` / `rpc off <n>` / `rpc on <n>` | stan RPC / odłączenie / przywrócenie (T12) |
 | `wallet list \| create <u> \| import <u> <plik>` | portfele użytkowników |
 
@@ -140,7 +140,7 @@ issue A5 alice
 sign transfer A5 alice bob          # hasło Alice, nic nie wysłane
 sign transfer A5 alice charlie      # ten sam nonce (nic jeszcze nie wysłano)
 conflict ops/A5-alice-bob.json ops/A5-alice-charlie.json
-compare A5 --finalized              # T14: po ~13–19 min SUCCESS (wcześniej NIESFINALIZOWANE)
+compare A5 --finalized --wait       # T14: czeka na finalizację (~13–19 min), potem SUCCESS
 ```
 Obie operacje Alice mają ten sam nonce. Sieć przyjmie do bloku tylko jedną; druga jest nieważna
 (nonce zużyty). Rozstrzyga sieć, nie administrator. `conflict` kończy się po uzgodnieniu – zwycięzca
@@ -158,4 +158,4 @@ npm run check                  # oba RPC OK, środki na kontach
 ```
 
 Testy idą w kolejności T1–T14. Po T13 trzeba poczekać na finalizację przed T14 (~13–19 min);
-`compare A5 --finalized` można uruchamiać wielokrotnie, aż pokaże SUCCESS.
+`compare A5 --finalized --wait` sam czeka i pokazuje postęp, aż będzie SUCCESS.

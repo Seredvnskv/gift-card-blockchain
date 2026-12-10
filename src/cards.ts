@@ -35,10 +35,6 @@ export type OpResult =
   | { ok: true; hash: Hash; blockNumber: bigint }
   | { ok: false; reason: string; hash?: Hash };
 
-/**
- * Stan karty albo `null`, jeśli nie istnieje. Odczyt w świeżym bloku (patrz readFresh w chain.ts),
- * nie starszym niż `minBlock` – po operacji podajemy blok, w którym się znalazła.
- */
 export async function getCard(uuid: Hex, minBlock?: bigint): Promise<CardState | null> {
   try {
     const card = await readFresh(
@@ -59,11 +55,6 @@ export async function getCard(uuid: Hex, minBlock?: bigint): Promise<CardState |
   }
 }
 
-/**
- * Stan karty odczytany wyłącznie przez jedno, wskazane RPC (bez fallbacku) – do porównania
- * niezależnych źródeł (R11). Zwraca numer bloku, w którym czytano, i stan albo `null` (brak karty).
- */
-/** Stan karty odczytany przez jedno RPC – w najnowszym bloku albo w bloku `at` (np. finalnym, T14). */
 export async function getCardVia(client: (typeof rpcClients)[number], uuid: Hex, at?: bigint) {
   const blockNumber = at ?? (await client.getBlockNumber({ cacheTime: 0 }));
   try {
@@ -82,12 +73,10 @@ export async function getCardVia(client: (typeof rpcClients)[number], uuid: Hex,
   }
 }
 
-/** Stan karty zaraz po operacji zapisanej w bloku `blockNumber`. */
 export function getCardAfter(uuid: Hex, blockNumber: bigint) {
   return getCard(uuid, blockNumber);
 }
 
-/** Wydanie karty – podpisuje deployer („sklep”). */
 export function issue(uuid: Hex, recipient: UserName, value: bigint) {
   const wallet = deployerWallet();
   return execute(async () => {
@@ -104,7 +93,6 @@ export function issue(uuid: Hex, recipient: UserName, value: bigint) {
   });
 }
 
-/** Wykorzystanie karty – podpisuje portfel użytkownika odblokowany jego hasłem. */
 export function redeem(wallet: Wallet, uuid: Hex) {
   return execute(async () => {
     const { request } = await readFresh((blockNumber) =>

@@ -36,11 +36,6 @@ export const chain: Chain = sepolia;
 
 export const rpcUrls = [requireEnv("RPC_URL_1"), requireEnv("RPC_URL_2")];
 
-/*
- * R12 – odłączanie RPC w działającej aplikacji (polecenie `rpc off|on <n>`).
- * Odłączone RPC nie dostaje żadnego żądania: transport rzuca błąd od razu, a fallback
- * przechodzi do następnego punktu dostępu. Zapamiętujemy też, które RPC wysłało transakcję.
- */
 const rpcEnabled = rpcUrls.map(() => true);
 let lastSendIndex: number | null = null;
 
@@ -52,7 +47,6 @@ export function isRpcEnabled(index: number): boolean {
   return rpcEnabled[index];
 }
 
-/** Opis RPC, które obsłużyło ostatnie wysłanie transakcji, np. „RPC 2 (eth-sepolia.g.alchemy.com)”. */
 export function lastSendRpc(): string | null {
   return lastSendIndex === null ? null : rpcLabel(lastSendIndex);
 }
@@ -121,15 +115,10 @@ async function fulfilled<T>(promises: Promise<T>[]): Promise<T[]> {
   return values;
 }
 
-/** Portfel deployera („sklepu”, wydawcy kart) – jego klucz jest w .env. */
 export function deployerWallet() {
   return walletFromKey(requireEnv("DEPLOYER_PRIVATE_KEY") as Hex);
 }
 
-/**
- * Portfel użytkownika z klucza odszyfrowanego przez CLI po podaniu hasła (src/keystore.ts).
- * Aplikacja sama nie czyta kluczy użytkowników – dostaje klucz tylko na czas jednego podpisu.
- */
 export function userWallet(privateKey: Hex) {
   return walletFromKey(privateKey);
 }

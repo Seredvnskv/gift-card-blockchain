@@ -37,10 +37,6 @@ export type SignedOp = {
   podpisanaTransakcja: Hex;
 };
 
-/**
- * Podpisuje transfer portfelem użytkownika (odblokowanym jego hasłem) i zapisuje podpisaną
- * transakcję do ops/. `nonce` można podać ręcznie (T13: dwie konfliktujące operacje z tym samym nonce).
- */
 export async function signTransfer(
   wallet: Wallet,
   from: UserName,

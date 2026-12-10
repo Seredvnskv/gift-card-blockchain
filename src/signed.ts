@@ -132,7 +132,6 @@ async function revertReasonInBlock(op: SignedOp, blockNumber: bigint): Promise<s
   }
 }
 
-
 export async function sendUnsigned(from: UserName, uuid: Hex, to: UserName): Promise<OpResult> {
   const noKeyWallet = createWalletClient({ account: addressOf(from), chain, transport });
   try {

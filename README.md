@@ -84,6 +84,8 @@ i stanem karty. Odrzucone transfery to prawdziwe transakcje – widać je w expl
 
 ## Scenariusze testów
 
+Lista do odhaczania na prezentacji, z oczekiwanymi wynikami: [`docs/prezentacja.md`](docs/prezentacja.md).
+
 ```
 # T1–T6
 issue A1 alice                  # T1: alice, ACTIVE
@@ -147,19 +149,6 @@ jest w bloku według obu RPC (kilkanaście sekund) – i przed wysłaniem sprawd
 T14 (ścieżka B): bez sztucznej partycji; po finalizacji oba RPC podają ten sam numer i hash bloku
 finalnego i tego samego właściciela A5. Finalizacja na Sepolii trwa 2 epoki (≈ 13 min, czasem do 19);
 inne sieci testowe z instrukcji (L2) finalizują się tyle samo albo dłużej.
-
-## Co realizuje nasz kod, a co sieć
-
-| Wymaganie | Nasz kod | Infrastruktura (Ethereum) |
-|---|---|---|
-| R1–R6 | kontrakt: unikalny uuid, statusy, `NotCardOwner`, `CardAlreadyRedeemed` | wykonanie kontraktu |
-| R7 | portfele zaszyfrowane hasłem, podpis po stronie użytkownika | weryfikacja podpisu, `msg.sender` |
-| R8 | `replay` | nonce konta – ta sama transakcja tylko raz |
-| R9 | zdarzenia w kontrakcie, `history` | trwały zapis logów |
-| R10 | `verify-card` | niezależny dostawca RPC |
-| R11–R12 | `compare`, 2 RPC z fallbackiem, `rpc off/on` | replikacja stanu na węzłach |
-| R13 | `sign`, `conflict` | nonce: tylko jedna transakcja konta z danym nonce |
-| R14 | `compare --finalized` | konsensus i finalność |
 
 ## Przed prezentacją
 

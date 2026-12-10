@@ -176,10 +176,14 @@ async function compareFinalized(card: string, uuid: Hex) {
   const history = await getHistory(uuid);
   const last = history.at(-1);
   if (last && last.blockNumber > common) {
-    const blocks = last.blockNumber - common;
+    // Blok finalny rośnie skokami o 32 bloki (1 epoka ≈ 6,4 min), więc podajemy przedział czasu.
+    const jumps = Math.ceil(Number(last.blockNumber - common) / 32);
+    const ago = Math.floor((Date.now() - last.timestamp.getTime()) / 60_000);
+    const from = Math.max(1, Math.floor((jumps - 1) * 6.4));
+    const to = Math.ceil(jumps * 6.4);
     console.log(
-      `NIESFINALIZOWANE  ostatnia operacja ${card} (${last.type}) jest w bloku ${last.blockNumber}, a blok finalny to ${common}.\n` +
-        `                  Brakuje ${blocks} bloków (ok. ${Math.ceil((Number(blocks) * 12) / 60)} min) – uruchom ponownie później.`,
+      `NIESFINALIZOWANE  ostatnia operacja ${card} (${last.type}) w bloku ${last.blockNumber} (${ago} min temu), blok finalny: ${common}.\n` +
+        `                  Do finalizacji zostało ok. ${from}–${to} min – uruchom ponownie później.`,
     );
     return;
   }

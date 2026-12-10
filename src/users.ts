@@ -1,7 +1,3 @@
-/**
- * Publiczne adresy użytkowników (users.json). Aplikacja zna tylko adresy – klucze prywatne
- * są w zaszyfrowanych portfelach użytkowników (src/keystore.ts), poza projektem.
- */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { type Address, getAddress, isAddressEqual } from "viem";
@@ -23,7 +19,6 @@ export function addressOf(user: UserName): Address {
   return address;
 }
 
-/** Nazwa (alice / bob / charlie / deployer) dla adresu albo sam adres, jeśli nieznany. */
 export function nameOf(address: Address): string {
   const users = load();
   for (const user of USERS) {

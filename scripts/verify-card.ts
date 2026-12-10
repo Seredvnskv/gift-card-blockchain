@@ -1,11 +1,3 @@
-/**
- * T10 / R10 – weryfikacja stanu karty bez aplikacji: jedno surowe zapytanie JSON-RPC `eth_call`
- * (getCard) do RPC 2 (inny dostawca niż główne RPC aplikacji), bez importów z src/.
- * Stan pochodzi wyłącznie z blockchaina. Porównanie dwóch źródeł (T11) robi `compare` w CLI.
- *
- *   npm run -s verify-card -- A3
- *   npm run -s verify-card -- 0x<uuid>
- */
 import "dotenv/config";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -33,10 +25,6 @@ console.log(`  uuid:     ${uuid}
 const result = await readCard(process.env.RPC_URL_2 ? "RPC 2" : "RPC 1", url);
 process.exit(result === null ? 1 : 0);
 
-/**
- * Odczyt stanu karty z jednego RPC i wypisanie go. Zwraca opis stanu do porównania
- * („<owner> <status>” albo „brak karty”) lub null, gdy RPC nie odpowiedziało.
- */
 async function readCard(name: string, url: string): Promise<string | null> {
   console.log(`${name} (${new URL(url).host})`);
   try {
@@ -97,7 +85,6 @@ function resolveUuid(ref: string, contract: string): string {
   return labels[ref];
 }
 
-/** Adres → alice/bob/charlie z users.json (tylko publiczne adresy, do czytelnego opisu). */
 function knownNames(): Map<string, string> {
   const file = fileURLToPath(new URL("../users.json", import.meta.url));
   const users: Record<string, string> = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};

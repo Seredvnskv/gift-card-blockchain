@@ -110,6 +110,8 @@ export async function sendSigned(op: SignedOp): Promise<OpResult> {
   console.log(`  tx wysłana przez ${lastSendRpc() ?? "RPC"}: ${txUrl(hash)}`);
   console.log("  czekam na potwierdzenie w bloku…");
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  if (receipt.transactionHash !== hash)
+    return { ok: false, reason: `transakcja zastąpiona przez ${receipt.transactionHash}; jej receipt nie potwierdza wysłanej operacji`, hash };
   if (receipt.status === "success") return { ok: true, hash, blockNumber: receipt.blockNumber };
   const why = await revertReasonInBlock(op, receipt.blockNumber);
   return { ok: false, reason: `kontrakt odrzucił transakcję w bloku ${receipt.blockNumber}${why ? `: ${why}` : ""}`, hash };

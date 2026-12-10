@@ -63,8 +63,9 @@ export async function getCard(uuid: Hex, minBlock?: bigint): Promise<CardState |
  * Stan karty odczytany wyłącznie przez jedno, wskazane RPC (bez fallbacku) – do porównania
  * niezależnych źródeł (R11). Zwraca numer bloku, w którym czytano, i stan albo `null` (brak karty).
  */
-export async function getCardVia(client: (typeof rpcClients)[number], uuid: Hex) {
-  const blockNumber = await client.getBlockNumber({ cacheTime: 0 });
+/** Stan karty odczytany przez jedno RPC – w najnowszym bloku albo w bloku `at` (np. finalnym, T14). */
+export async function getCardVia(client: (typeof rpcClients)[number], uuid: Hex, at?: bigint) {
+  const blockNumber = at ?? (await client.getBlockNumber({ cacheTime: 0 }));
   try {
     const card = await client.readContract({ ...contract(), functionName: "getCard", args: [uuid], blockNumber });
     const state: CardState = {

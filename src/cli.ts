@@ -27,9 +27,10 @@ import {
   loadKeystore,
   saveKeystore,
 } from "./keystore.ts";
-import { saveUserAddress } from "./users.ts";
+import { nameOf, saveUserAddress } from "./users.ts";
 import { allLabels, labelOf, newUuid, resolveCard, saveLabel } from "./labels.ts";
 import { inspectOp, lastOpFile, loadOp, saveLastOp, sendSigned, sendUnsigned, signTransfer } from "./signed.ts";
+import { broadcast, checkPair, findWinner, rpcError } from "./conflict.ts";
 
 const USAGE = `Polecenia:
   issue <etykieta> <odbiorca> [--value <PLN>]   wydanie nowej karty (podpisuje deployer)
@@ -38,10 +39,12 @@ const USAGE = `Polecenia:
   redeem <karta> <użytkownik>                   hasło użytkownika → wykorzystanie karty
   sign transfer <karta> <od> <do> [--nonce N]   hasło <od> → podpis do ops/, bez wysyłania
   send <plik>                                   wysłanie podpisanej operacji z pliku
+  conflict <plik-T1> <plik-T2>                  T1 przez RPC 1 i T2 przez RPC 2 równocześnie, wygrywa jedna (T13)
   show <karta>                                  stan karty
   list                                          wszystkie etykiety i stan kart
   history <karta>                               chronologiczna historia operacji karty (z blockchaina)
   compare <karta>                               stan karty osobno z RPC 1 i RPC 2 + porównanie (T11)
+  compare <karta> --finalized                   to samo w bloku finalnym + hash bloku (T14)
   rpc                                           stan punktów dostępu RPC
   rpc off <1|2> / rpc on <1|2>                  odłączenie / przywrócenie RPC (T12)
 
@@ -58,10 +61,6 @@ const USAGE = `Polecenia:
 
 console.log(`Sieć: ${chain.name}, kontrakt: ${giftCardsAddress()}\n`);
 
-/*
- * Wejście z terminala: jedno źródło linii dla poleceń i haseł. Hasło wpisuje się z wyłączonym
- * echem (nic nie pojawia się na ekranie) – trafia tylko do pamięci na czas odszyfrowania klucza.
- */
 let rl: Interface | undefined;
 let lines: AsyncIterator<string>;
 let muted = false;
@@ -102,7 +101,6 @@ async function askPassword(prompt: string): Promise<string> {
   }
 }
 
-/** Odblokowuje portfel użytkownika jego hasłem: klucz istnieje tylko w pamięci, na czas podpisu. */
 async function unlock(name: UserName): Promise<Wallet> {
   const keystore = loadKeystore(name);
   const password = await askPassword(`  Hasło ${name} (portfel ${keystorePath(name)}): `);
@@ -152,6 +150,51 @@ async function runSafely(tokens: string[]): Promise<boolean> {
   }
 }
 
+async function compareFinalized(card: string, uuid: Hex) {
+  console.log(`COMPARE ${card} (finalized): stan w bloku finalnym, osobno z każdego RPC (T14)\n`);
+  const sources = rpcClients.flatMap((client, i) => (isRpcEnabled(i) ? [{ client, i }] : []));
+  if (sources.length < 2) throw new Error("Potrzebne oba RPC (rpc on 1, rpc on 2)");
+
+  const finals = await Promise.all(sources.map(({ client }) => client.getBlock({ blockTag: "finalized" })));
+  const heads = await Promise.all(sources.map(({ client }) => client.getBlockNumber({ cacheTime: 0 })));
+  const common = finals.reduce((min, b) => (b.number < min ? b.number : min), finals[0].number);
+
+  const answers: string[] = [];
+  for (const [k, { client, i }] of sources.entries()) {
+    const block = await client.getBlock({ blockNumber: common });
+    const { card: state } = await getCardVia(client, uuid, common);
+    console.log(rpcLabel(i));
+    console.log(`  najnowszy blok:  ${heads[k]}  (finalized: ${finals[k].number})`);
+    console.log(`  blok finalny:    ${common}`);
+    console.log(`  hash bloku:      ${block.hash}`);
+    console.log(`  właściciel:      ${state ? state.ownerName : "karta jeszcze nie istnieje w bloku finalnym"}`);
+    if (state) console.log(`  status:          ${state.status}`);
+    console.log();
+    answers.push(`${block.hash} ${state ? `${state.owner} ${state.status}` : "brak"}`);
+  }
+
+  const history = await getHistory(uuid);
+  const last = history.at(-1);
+  if (last && last.blockNumber > common) {
+    const blocks = last.blockNumber - common;
+    console.log(
+      `NIESFINALIZOWANE  ostatnia operacja ${card} (${last.type}) jest w bloku ${last.blockNumber}, a blok finalny to ${common}.\n` +
+        `                  Brakuje ${blocks} bloków (ok. ${Math.ceil((Number(blocks) * 12) / 60)} min) – uruchom ponownie później.`,
+    );
+    return;
+  }
+  if (new Set(answers).size !== 1) {
+    console.log("REJECTED  NIEZGODNE – źródła wskazują różny blok finalny lub różny stan");
+    return;
+  }
+  const state = await getCardVia(sources[0].client, uuid, common);
+  console.log(
+    `SUCCESS  ZGODNE (finalized) – oba RPC: blok finalny ${common}, ten sam hash, ` +
+      `właściciel ${state.card?.ownerName ?? "?"}, ${state.card?.status ?? "?"}`,
+  );
+  if (last) console.log(`          ostatnia operacja (${last.type}) w bloku ${last.blockNumber} jest sfinalizowana: ${txUrl(last.txHash)}`);
+}
+
 async function runCommand(tokens: string[]) {
   const { positionals, values } = parseArgs({
     args: tokens,
@@ -160,6 +203,7 @@ async function runCommand(tokens: string[]) {
       value: { type: "string", default: "100" },
       unsigned: { type: "boolean", default: false },
       nonce: { type: "string" },
+      finalized: { type: "boolean", default: false },
     },
   });
   const [command, ...rest] = positionals;
@@ -196,7 +240,7 @@ async function runCommand(tokens: string[]) {
       if (kind !== "transfer") throw new Error("Obsługiwane: sign transfer <karta> <od> <do> [--nonce N]");
       const uuid = resolveCard(card);
       const nonce = values.nonce === undefined ? undefined : Number(values.nonce);
-      if (nonce !== undefined && !Number.isSafeInteger(nonce)) throw new Error("--nonce musi być liczbą");
+      if (nonce !== undefined && (!Number.isSafeInteger(nonce) || nonce < 0)) throw new Error("--nonce musi być nieujemną liczbą całkowitą");
       console.log(`SIGN ${card}: ${user(from)} -> ${user(to)}, podpis portfelem ${from}, bez wysyłania`);
       const file = await signTransfer(await unlock(user(from)), user(from), uuid, user(to), card, nonce);
       await describeSigned(file);
@@ -240,6 +284,10 @@ async function runCommand(tokens: string[]) {
     case "compare": {
       const [card] = args(command, rest, 1);
       const uuid = resolveCard(card);
+      if (values.finalized) {
+        await compareFinalized(card, uuid);
+        break;
+      }
       console.log(`COMPARE ${card}: stan odczytany osobno przez każde RPC (niezależne źródła, R11)\n`);
       const answers: string[] = [];
       for (const [i, client] of rpcClients.entries()) {
@@ -306,6 +354,49 @@ async function runCommand(tokens: string[]) {
       }
       break;
     }
+    case "conflict": {
+      const [first, second] = args(command, rest, 2);
+      if (!isRpcEnabled(0) || !isRpcEnabled(1)) throw new Error("T13 wymaga obu RPC (rpc on 1, rpc on 2)");
+      const ops = [loadOp(first), loadOp(second)] as const;
+      const { signer, nonce, uuid } = await checkPair(ops);
+      const card = labelOf(uuid) ?? uuid;
+      // Przed wysłaniem: obie operacje muszą wychodzić z tego samego, poprawnego stanu (karta Alice, ACTIVE).
+      const before = await getCard(uuid);
+      if (!before || before.owner.toLowerCase() !== signer.toLowerCase() || before.status !== "ACTIVE")
+        throw new Error(
+          `${card} ${before ? `należy do ${before.ownerName} (${before.status})` : "nie istnieje"}, a nie do ${nameOf(signer)} – ` +
+            `nic nie wysłano. Do T13 wydaj nową kartę (issue A5 ${nameOf(signer)}) i podpisz dwie nowe operacje`,
+        );
+      console.log(`Stan początkowy: ${card} należy do ${before.ownerName}, ACTIVE`);
+      console.log(`CONFLICT: dwie operacje ${nameOf(signer)} z tym samym nonce ${nonce}, wysyłane równocześnie`);
+      ops.forEach((op, i) => console.log(`  T${i + 1}: ${op.opis} → ${rpcLabel(i)}`));
+      const clients = [rpcClients[0], rpcClients[1]] as const;
+      const sent = await broadcast(clients, ops);
+      sent.forEach((r, i) =>
+        console.log(`  T${i + 1}: ${r.status === "fulfilled" ? "przyjęta przez RPC" : `odrzucona przez RPC – ${rpcError(r.reason)}`}`),
+      );
+      if (sent.every((r) => r.status === "rejected"))
+        throw new Error("Oba RPC odrzuciły obie operacje (np. nonce już zużyty) – podpisz dwie nowe operacje");
+      console.log("  czekam, aż jedna z nich trafi do bloku i oba RPC to potwierdzą…");
+      const deadline = Date.now() + 3 * 60_000;
+      let result = await findWinner(clients, ops, signer, nonce);
+      while (!result && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        result = await findWinner(clients, ops, signer, nonce);
+      }
+      if (!result) throw new Error(`Żadna operacja nie trafiła do bloku w ciągu 3 minut – sprawdź później: history ${card}`);
+      const { winner, loser, receipt } = result;
+      const won = ops[winner];
+      console.log(`\nT${winner + 1}: w bloku ${receipt.blockNumber} (oba RPC zgodne)  ${txUrl(won.hash)}`);
+      console.log(`T${loser + 1}: NIEWAŻNA – nonce ${nonce} został zużyty przez T${winner + 1}, nie trafi do żadnego bloku`);
+      if (receipt.status !== "success") {
+        console.log(`REJECTED  T${winner + 1} trafiła do bloku, ale kontrakt ją odrzucił – sprawdź: history ${card}`);
+        break;
+      }
+      printCard(await getCardAfter(won.uuid, receipt.blockNumber));
+      console.log(`SUCCESS  dokładnie jedna operacja w stanie kanonicznym – rozstrzygnęła sieć (nonce), bez udziału administratora`);
+      break;
+    }
     case "send":
     case "replay": {
       const [file = lastOpFile()] = args(command, rest, command === "send" ? 1 : 0, 1);
@@ -348,7 +439,6 @@ async function report(result: OpResult, uuid: Hex) {
   printCard(result.ok ? await getCardAfter(uuid, result.blockNumber) : await getCard(uuid));
 }
 
-/** Wypisuje zapisaną podpisaną operację i adres odzyskany z jej podpisu. */
 async function describeSigned(file: string) {
   const op = loadOp(file);
   const { signerName } = await inspectOp(op);
@@ -357,7 +447,6 @@ async function describeSigned(file: string) {
   return op;
 }
 
-/** wallet list | create <użytkownik> | import <użytkownik> <plik.key> */
 async function walletCommand(rest: string[]) {
   const [sub, ...params] = rest;
   switch (sub) {
@@ -396,7 +485,6 @@ async function walletCommand(rest: string[]) {
   }
 }
 
-/** Szyfruje klucz, sprawdza odszyfrowanie i zapisuje portfel poza projektem + publiczny adres. */
 async function storeKey(name: UserName, key: Hex, password: string) {
   const keystore = await encryptKey(key, password);
   if ((await decryptKey(keystore, password)) !== key) throw new Error("Błąd szyfrowania – portfel nie został zapisany");

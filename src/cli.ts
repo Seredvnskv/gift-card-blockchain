@@ -59,7 +59,15 @@ const USAGE = `Polecenia:
 
 <karta> to etykieta (np. A1) albo pełny uuid 0x…; użytkownicy: alice, bob, charlie`;
 
-console.log(`Sieć: ${chain.name}, kontrakt: ${giftCardsAddress()}\n`);
+{
+  let contract: string;
+  try {
+    contract = giftCardsAddress();
+  } catch {
+    contract = "brak (jeszcze nie wdrożony – npm run deploy); działają polecenia wallet";
+  }
+  console.log(`Sieć: ${chain.name}, kontrakt: ${contract}\n`);
+}
 
 let rl: Interface | undefined;
 let lines: AsyncIterator<string>;
